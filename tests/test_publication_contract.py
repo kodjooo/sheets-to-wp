@@ -148,3 +148,12 @@ def test_real_readback_contract_rejects_incorrect_saved_data(monkeypatch,fault):
     if fault:
         with pytest.raises(ValueError):tri.verify_publication(*args)
     else:tri.verify_publication(*args)
+
+
+@pytest.mark.parametrize('value', ['Trail Run', 'Trail run', 'Trail running', 'Corrida de montanha', 'Carrera de montaña'])
+def test_future_trail_import_uses_canonical_labels_without_ai(value, monkeypatch):
+    import publication_contract as contract
+    monkeypatch.setattr(contract, 'translate_labels', lambda values: pytest.fail('Известный Trail Run не требует перевода API'))
+    labels = {'en': 'Trail Run', 'pt': 'Trail Run', 'es': 'Carrera de montaña'}
+    assert contract.known_labels(value) == labels
+    assert contract.label_catalog([(2, {'ATTRIBUTE':'Running', 'VALUE':value})])[value] == labels

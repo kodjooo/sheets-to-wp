@@ -71,7 +71,7 @@ _GROUPS = [
     ('Teams of 6', 'Equipas de 6', 'Equipos de 6', ['Team of 6']),
     ('Relay', 'Estafetas', 'Relevos', ['Relay team']),
     ('Road running', 'Corrida de estrada', 'Carrera en carretera', ['Carrera de carretera']),
-    ('Trail running', 'Corrida de montanha', 'Carrera de montaña', ['Trail run']),
+    ('Trail Run', 'Trail Run', 'Carrera de montaña', ['Trail running', 'Corrida de montanha']),
     ('Walking', 'Caminhada', 'Senderismo', ['Caminata']),
     ('Licensed', 'Federado', 'Federado', ['Afiliado', 'Con licencia válida']),
     ('Unlicensed', 'Não federado', 'No federado', ['Sin licencia válida']),
