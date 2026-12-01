@@ -271,7 +271,7 @@ def test_unavailable_cover_reports_clear_error_before_product_creation(workflow,
     with pytest.raises(ValueError, match='обложку'):
         workflow.run()
     assert not workflow.created
-    assert 'обложку' in workflow.row['NOTE']
+    assert 'Cover generation failed' in workflow.row['NOTE']
 
 
 def test_readback_failure_keeps_row_retryable_with_saved_ids(workflow,monkeypatch):
@@ -469,6 +469,7 @@ def test_first_reply_retry_limit_keeps_language_guard(workflow,monkeypatch):
     assert m.call_openai_assistant.call_count==2
     m.call_second_openai_assistant.assert_not_called()
     assert not workflow.created and workflow.row['STATUS']=='Revised (complete)'
+    assert 'Content is missing in one or more languages: cancellation' in workflow.row['NOTE']
 
 
 def test_missing_policy_placeholder_completes_without_requiring_policy_translation(workflow):

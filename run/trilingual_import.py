@@ -5,6 +5,7 @@ import os
 import re
 
 import requests
+from import_notes import english_note_detail
 from publication_contract import validate_block, label_catalog, known_labels
 from rf_schedule import parse_datetime
 from category_catalog import resolve_categories, verify_categories
@@ -421,7 +422,7 @@ def process_trilingual(m, index, original, following, headers):
         row['_RF_CATEGORY_PLAN'] = resolve_categories(config, row, block)
         _process(m, config, country, third, index, row, block, headers, write)
     except Exception as error:
-        write({'NOTE': 'Trilingual import incomplete: ' + str(error)[:350]})
+        write({'NOTE': 'Trilingual import incomplete: ' + english_note_detail(error, event_id=row.get('ID'), row_index=index)[:350]})
         raise
 
 

@@ -94,6 +94,7 @@ def batch_update_cells(row_index, updates, headers):
 from url_utils import unwrap_google_viewer_url
 from rf_location import resolve_municipality
 from rf_schedule import parse_datetime, parse_price_changes
+from import_notes import english_note_detail
 
 from _3_create_product import (
     create_or_update_product as create_product_pt_primary,
@@ -467,7 +468,7 @@ def run_automation(event_id=None):
                     if "NOTE" in headers:
                         batch_update_cells(
                             row_index,
-                            {"NOTE": ("⚠ " + "; ".join(notes)) if notes else ""},
+                            {"NOTE": ("⚠ " + english_note_detail("; ".join(notes), event_id=row.get('ID'), row_index=row_index)) if notes else ""},
                             headers,
                         )
 
@@ -695,7 +696,7 @@ def run_automation(event_id=None):
                             if "NOTE" in headers:
                                 batch_update_cells(
                                     sub_row_index,
-                                    {"NOTE": ("⚠ " + "; ".join(sub_err)) if sub_err else ""},
+                                    {"NOTE": ("⚠ " + english_note_detail("; ".join(sub_err), event_id=row.get('ID'), row_index=sub_row_index)) if sub_err else ""},
                                     headers,
                                 )
                             variation_entries_en.append({
