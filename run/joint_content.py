@@ -7,6 +7,20 @@ PROMPT_MARKER = '\n\n=== PT_ES_EN EXTENSION ===\n'
 SUFFIXES = {'en': '', 'pt': '_pt', 'es': '_es'}
 
 
+def normalize_cancellation_absence(payload):
+    """Наблюдавшаяся служебная фраза означает отсутствие сведений, а не политику."""
+    if not isinstance(payload, dict):
+        return payload
+    result = dict(payload)
+    absent = 'no cancellation or refund policy is specified in the available information'
+    for suffix in SUFFIXES.values():
+        key = 'cancellation' + suffix
+        value = result.get(key)
+        if isinstance(value, str) and ' '.join(value.casefold().split()).rstrip('.') == absent:
+            result[key] = ''
+    return result
+
+
 def content_prompt(text, trilingual=False):
     original, marker, extension = text.partition(PROMPT_MARKER)
     if not trilingual:
@@ -19,7 +33,7 @@ def content_prompt(text, trilingual=False):
 def validate_joint_result(payload):
     if not isinstance(payload, dict):
         raise ValueError('Ожидался общий JSON PT/EN/ES')
-    result = dict(payload)
+    result = normalize_cancellation_absence(payload)
     for lang, suffix in SUFFIXES.items():
         for key in ('title', 'summary', 'org_info', 'benefits', 'faq', 'cancellation'):
             name = key + suffix

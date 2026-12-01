@@ -11,7 +11,8 @@ from category_catalog import resolve_categories, verify_categories
 from utils import parse_faq_items
 from country_profile import (CountryProfile, active_profile, activate_profile,
                              reset_profile, validate_spanish_row)
-from joint_content import SUFFIXES, validate_joint_result, validate_cleaned_result, normalize_spanish_kit_label
+from joint_content import (SUFFIXES, validate_joint_result, validate_cleaned_result,
+                           normalize_spanish_kit_label, normalize_cancellation_absence)
 
 SCHEME = 'PT_ES_EN'
 FIELDS = {'summary': 'SUMMARY', 'org_info': 'ORG INFO', 'benefits': 'BENEFITS', 'faq': 'FAQ'}
@@ -447,7 +448,7 @@ def _process(m, config, country, third, index, row, block, headers, write):
     # Неполный ответ модели повторяем в прежнем лимите, не ослабляя языковые проверки.
     attempts = 1 + max(0, m.PT_RETRY_ATTEMPTS)
     for attempt in range(attempts):
-        first = m.call_openai_assistant(source_prompt, file_ids=file_ids, trilingual=True)
+        first = normalize_cancellation_absence(m.call_openai_assistant(source_prompt, file_ids=file_ids, trilingual=True))
         try:
             validate_joint_result(first)
             break

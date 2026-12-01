@@ -469,3 +469,13 @@ def test_first_reply_retry_limit_keeps_language_guard(workflow,monkeypatch):
     assert m.call_openai_assistant.call_count==2
     m.call_second_openai_assistant.assert_not_called()
     assert not workflow.created and workflow.row['STATUS']=='Revised (complete)'
+
+
+def test_missing_policy_placeholder_completes_without_requiring_policy_translation(workflow):
+    result=dict(m.call_openai_assistant.return_value,cancellation='No cancellation or refund policy is specified in the available information.',cancellation_pt='',cancellation_es='')
+    m.call_openai_assistant.return_value=result
+    m.call_second_openai_assistant.return_value=dict(result,cancellation='')
+    workflow.run()
+    assert workflow.row['STATUS']=='Published'
+    assert m.call_openai_assistant.call_count==1
+    assert all(m.call_second_openai_assistant.call_args.args[0]['cancellation'+s]=='' for s in ('','_pt','_es'))

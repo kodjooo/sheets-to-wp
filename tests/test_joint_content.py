@@ -14,6 +14,22 @@ def sample():
     return result
 
 
+def test_observed_no_policy_placeholder_is_empty_and_does_not_mutate_input():
+    payload=sample();payload['cancellation']='No cancellation or refund policy is specified in the available information.'
+    result=validate_joint_result(payload)
+    assert all(result['cancellation'+suffix]=='' for suffix in ('','_pt','_es'))
+    assert payload['cancellation'].startswith('No cancellation')
+
+
+def test_real_policy_is_not_dropped_as_absent_placeholder():
+    payload=sample();payload['cancellation']='No refunds are available after registration.'
+    with pytest.raises(ValueError,match='cancellation'):
+        validate_joint_result(payload)
+    from joint_content import normalize_cancellation_absence
+    text='No cancellation or refund policy is specified in the available information. Contact the organizer before 20 May.'
+    assert normalize_cancellation_absence({'cancellation':text})['cancellation']==text
+
+
 def test_joint_result_requires_third_language_and_faq_parity():
     good = sample();assert validate_joint_result(good)['benefits_es']=='Water'
     bad = deepcopy(good);del bad['summary_es']
