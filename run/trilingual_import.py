@@ -444,8 +444,17 @@ def _process(m, config, country, third, index, row, block, headers, write):
         regulations_url=regulations_url, regulations_text=regulations, website_text=website)
     input_title = source_title(row)
     source_prompt = 'EVENT TITLE (input; generate PT, EN and ES titles): '+input_title+'\n\n'+source_prompt
-    first = m.call_openai_assistant(source_prompt, file_ids=file_ids, trilingual=True)
-    validate_joint_result(first)
+    # Неполный ответ модели повторяем в прежнем лимите, не ослабляя языковые проверки.
+    attempts = 1 + max(0, m.PT_RETRY_ATTEMPTS)
+    for attempt in range(attempts):
+        first = m.call_openai_assistant(source_prompt, file_ids=file_ids, trilingual=True)
+        try:
+            validate_joint_result(first)
+            break
+        except ValueError as error:
+            if attempt + 1 == attempts:
+                raise
+            logging.warning('Повтор общей генерации PT/EN/ES (%s/%s): %s', attempt + 1, attempts, error)
     first = m.normalize_regulations_link_block(first, regulations_url, trilingual=True)
     result = None
     error = None

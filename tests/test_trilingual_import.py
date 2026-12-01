@@ -449,3 +449,23 @@ def test_no_value_time_is_absent_from_all_languages_without_editing_input(workfl
     assert m.sync_variations_by_ids.call_count == 3
     for call in m.sync_variations_by_ids.call_args_list:
         assert all(a['name'] != 'Race Start Time' for entry in call.args[1] for a in entry['attributes'])
+
+
+def test_incomplete_first_reply_retries_before_creating_cards(workflow):
+    good=dict(m.call_openai_assistant.return_value)
+    bad=dict(good,cancellation_es='')
+    m.call_openai_assistant.side_effect=[bad,good]
+    workflow.run()
+    assert m.call_openai_assistant.call_count==2
+    assert m.call_second_openai_assistant.call_count==1
+    assert len(workflow.created)==1 and workflow.row['STATUS']=='Published'
+
+
+def test_first_reply_retry_limit_keeps_language_guard(workflow,monkeypatch):
+    monkeypatch.setattr(m,'PT_RETRY_ATTEMPTS',1)
+    m.call_openai_assistant.return_value=dict(m.call_openai_assistant.return_value,cancellation_es='')
+    with pytest.raises(ValueError,match='cancellation'):
+        workflow.run()
+    assert m.call_openai_assistant.call_count==2
+    m.call_second_openai_assistant.assert_not_called()
+    assert not workflow.created and workflow.row['STATUS']=='Revised (complete)'
