@@ -1,0 +1,8 @@
+CHECKPOINT_FAILURE {"created_before_retry": [100], "persisted_id_before_retry": "", "created_after_retry": [100, 101]}
+2026-12-01 11:45:59,292 [INFO] Трёхъязычная обработка завершена: ID=TEST-TRI products={'pt': 101, 'en': 200, 'es': 201}
+2026-12-01 11:45:59,293 [WARNING] ⚠️ existing_variation_id=11 не соответствует данным строки; использован variation=12 по ключу.
+PRICE_CHANGE_ID_SWAP {"mapping": {"2": 12, "3": 13}, "calls": [["POST", "products/1/variations?lang=pt", {"regular_price": "30", "attributes": [{"id": 1, "option": "5 km"}]}], ["DELETE", "products/1/variations/11?lang=pt", {"force": true}]], "deleted_variation_fee": "2.35"}
+2026-12-01 11:45:59,293 [INFO] 🆕 Вариация создана: product=1 variation=13
+2026-12-01 11:45:59,294 [INFO] 🗑️ Вариация удалена: product=1 variation=11
+GEOCODER_OUTAGE Не определены координаты AI_calls 1 1 created []
+ABSENCE_SYNONYM_BLOCKS Нарушен паритет трёх языков: cancellation
