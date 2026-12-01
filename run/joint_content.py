@@ -41,6 +41,15 @@ def content_prompt(text, trilingual=False):
     return original + '\n\n' + extension + '\nСтрана события: ' + active_profile().country + '.'
 
 
+def benefit_count(value):
+    """Считаем пункты, а не слова перевода; принимаем прежние строки, списки и HTML li."""
+    if isinstance(value, list):
+        return len([item for item in value if str(item).strip()])
+    if re.search(r'<li\b', value, re.I):
+        return len(re.findall(r'<li\b', value, re.I))
+    return len([line for line in value.splitlines() if re.sub(r'<[^>]+>', '', line).strip(' •-*\t')])
+
+
 def validate_joint_result(payload):
     if not isinstance(payload, dict):
         raise ValueError('Ожидался общий JSON PT/EN/ES')
@@ -53,7 +62,7 @@ def validate_joint_result(payload):
             name = key + suffix
             value = result.get(name)
             if key == 'benefits' and isinstance(value, list) and all(isinstance(x, str) for x in value):
-                value = '\n'.join(value)
+                value = '\n'.join(' '.join(item.splitlines()).strip() for item in value)
             if not isinstance(value, str):
                 raise ValueError('В общем ответе отсутствует поле ' + name)
             if key == 'title' and not value.strip():
@@ -65,6 +74,8 @@ def validate_joint_result(payload):
             raise ValueError('Нарушен паритет трёх языков: ' + key)
     if source and any(not result['cancellation'+suffix].strip() for suffix in SUFFIXES.values()):
         raise ValueError('Confirmed cancellation_source requires translations in all three languages')
+    if len({benefit_count(result['benefits' + suffix]) for suffix in SUFFIXES.values()}) != 1:
+        raise ValueError('В benefits трёх языков различается количество пунктов')
     faq_counts = [len(parse_faq_items(result['faq' + suffix])) for suffix in SUFFIXES.values()]
     if len(set(faq_counts)) != 1 or any(result['faq'+s].strip() and not parse_faq_items(result['faq'+s]) for s in SUFFIXES.values()):
         raise ValueError('В FAQ трёх языков различаются вопросы либо префиксы Q:/A:')

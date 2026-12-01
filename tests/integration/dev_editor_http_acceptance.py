@@ -36,7 +36,8 @@ try:
  for event in inputs['events']:
   row=next(r for r in rows if r.get('ID')==event['id'])
   if row.get('STATUS')!='Published':raise RuntimeError('Import incomplete '+event['id']+' '+row.get('STATUS','')+' '+row.get('NOTE',''))
-  langs=['pt','en'] if event['scheme']=='LEGACY' else ['pt','es','en'];group=[];expected={}
+  # Комиссия настроена как WPML copy: сначала исходный язык, затем переводы.
+  langs=['pt','en'] if event['scheme']=='LEGACY' else (['es','pt','en'] if str(row.get('COUNTRY','')).lower() in ('es','spain','españa') else ['pt','es','en']);group=[];expected={}
   for language in langs:
    check_id=int(row.get('WP PRODUCT ID '+language.upper()) or 0)
    if not check_id or api('GET','products/'+str(check_id),language)['status'] not in (('draft','publish') if os.getenv('RF_DEV_RESUME_EDITOR')=='true' else ('draft',)):

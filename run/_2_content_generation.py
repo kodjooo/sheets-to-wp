@@ -229,19 +229,24 @@ def build_first_assistant_prompt(regulations_url: str, regulations_text: str, we
         parts.append(f"WEBSITE INFO:\n{website_text}")
     return "\n\n".join(parts).strip()
 
-def validate_source_texts(
-    website_url: str,
-    website_text: str,
-    regulations_url: str,
-    regulations_text: str,
-    regulations_pdf_path: str | None
-) -> list[str]:
+def source_parse_failures(website_url, website_text, regulations_url, regulations_text,
+                          regulations_pdf_path, website_pdf_path=None):
     errors = []
-    if website_url and not (website_text or "").strip():
-        errors.append("WEBSITE parse failed")
-    if regulations_url and not (regulations_text or "").strip() and not regulations_pdf_path:
-        errors.append("REGULATIONS parse failed")
+    if website_url and not ((website_text or '').strip() or website_pdf_path):
+        errors.append('WEBSITE parse failed')
+    if regulations_url and not ((regulations_text or '').strip() or regulations_pdf_path):
+        errors.append('REGULATIONS parse failed')
     return errors
+
+
+def validate_source_texts(website_url, website_text, regulations_url, regulations_text,
+                          regulations_pdf_path, website_pdf_path=None):
+    # Достаточно одного прочитанного источника, но одна ссылка не является материалом.
+    if (website_text or '').strip() or (regulations_text or '').strip() or regulations_pdf_path or website_pdf_path:
+        return []
+    return source_parse_failures(website_url, website_text, regulations_url, regulations_text,
+                                 regulations_pdf_path, website_pdf_path) or ['No readable event source']
+
 
 def normalize_regulations_link_block(payload: dict, regulations_url: str, trilingual=False) -> dict:
     if not isinstance(payload, dict) or not regulations_url:

@@ -81,9 +81,11 @@ def prepare_coordinates(m, config, row):
             coords = pair(*m.get_coordinates_with_city_fallback(row.get('LOCATION', ''), row.get('LOCATION (CITY)', '')))
         except Exception as error:
             logging.warning('Не удалось получить необязательные координаты: %s', error)
+    row['_RF_PRESERVE_LOCATION'] = bool(not coords and row.get('WP PRODUCT ID ' + active_profile().language.upper()))
     row.update(LAT=coords[0] if coords else '', LON=coords[1] if coords else '',
-               _RF_IMPORT_LOCATION_KEY=key if coords else '', _RF_CLEAR_COORDINATES=not bool(coords))
-    row['_RF_IMPORT_WARNINGS'] = [] if coords else ['Location could not be geocoded; the draft has no map coordinates.']
+               _RF_IMPORT_LOCATION_KEY=key if coords else '', _RF_CLEAR_COORDINATES=False)
+    if not coords:
+        row.setdefault('_RF_IMPORT_WARNINGS', []).append('Location could not be geocoded; previous map data is retained when available.')
 
 
 def content(row, lang):
@@ -110,13 +112,44 @@ def validate_translation(payload, source):
 
 def write_content(product_id, data):
     from _3_create_product import _build_acf_fields_partial, send_acf_data, get_jwt_token
+    # Как до ES: пустые поля обновления не очищают данные существующей карточки.
     fields = _build_acf_fields_partial(data)
-    faq = parse_faq_items(data.get('FAQ (PT)', ''))
-    # В новом режиме очищаем исчезнувшие FAQ/преимущества и проверяем ответ ACF.
-    fields.update(event_short_description=data['SUMMARY (PT)'], organizer_description=data['ORG INFO (PT)'],
-                  race_benefits=data['BENEFITS (PT)'], event_faq_headline='FAQ' if faq else '', event_faq_items=faq)
-    response = send_acf_data(product_id, {'fields': fields}, get_jwt_token())
-    response.raise_for_status()
+    if fields:
+        response = send_acf_data(product_id, {'fields': fields}, get_jwt_token())
+        response.raise_for_status()
+
+
+def retain_existing_content(config, row, updates, generated):
+    """Пустой ответ не удаляет вычитанные тексты; таблица получает сохранённый результат."""
+    ids = {lang: row.get('WP PRODUCT ID ' + lang.upper()) for lang in LANGUAGES}
+    ids = {lang: pid for lang, pid in ids.items() if pid}
+    if not ids:
+        return
+    products = read_imported_products(config, ids)
+    retained = []
+    for lang, pid in ids.items():
+        suffix = SUFFIXES[lang]
+        meta = {item['key']: item['value'] for item in products[lang].get('meta_data', [])}
+        for field, wp_field in [('summary', 'event_short_description'), ('org_info', 'organizer_description'), ('benefits', 'race_benefits')]:
+            value = generated[field + suffix]
+            if field == 'org_info' and generated['cancellation' + suffix].strip():
+                continue
+            previous = meta.get(wp_field, '')
+            if not value.strip() and isinstance(previous, str) and previous.strip():
+                updates[column(field, lang)] = previous
+                row.setdefault('_RF_PRESERVED_ACF_FIELDS', {}).setdefault(lang, []).append(wp_field)
+                retained.append(field + '/' + lang)
+        if not generated['faq' + suffix].strip():
+            count = int(meta.get('event_faq_items') or 0)
+            items = [(meta.get(f'event_faq_items_{i}_item_title', ''), meta.get(f'event_faq_items_{i}_item_description', '')) for i in range(count)]
+            if items and all(q and a for q, a in items):
+                updates[column('faq', lang)] = '\n'.join('Q: ' + q.replace('\n', ' ') + '\nA: ' + a.replace('\n', ' ') for q, a in items)
+                row.setdefault('_RF_PRESERVED_FAQ_HEADLINE', {})[lang] = meta.get('event_faq_headline', '')
+                row.setdefault('_RF_PRESERVED_FAQ', {})[lang] = [{'item_title': q, 'item_description': a} for q, a in items]
+                row.setdefault('_RF_PRESERVED_ACF_FIELDS', {}).setdefault(lang, []).extend(['event_faq_headline', 'event_faq_items'])
+                retained.append('faq/' + lang)
+    if retained:
+        row.setdefault('_RF_IMPORT_WARNINGS', []).append('Previous content retained where no replacement was provided: ' + ', '.join(retained))
 
 
 def auth_token(config):
@@ -352,8 +385,9 @@ def verify_publication(config, ids, row, entries, mappings, attr_ids, require_pu
         expected = {'event_country': active_profile().country, 'event_short_description': row[column('summary', lang)],
                     'organizer_description': row[column('org_info', lang)], 'race_benefits': row.get(column('benefits', lang), ''),
                     'event_ticket_url': row.get('BOOK URL') or row.get('WEBSITE', '')}
-        faq = parse_faq_items(row.get(column('faq', lang), ''))
-        expected['event_faq_headline'] = 'FAQ' if faq else ''
+        faq = row.get('_RF_PRESERVED_FAQ', {}).get(lang, parse_faq_items(row.get(column('faq', lang), '')))
+        if faq:
+            expected['event_faq_headline'] = row.get('_RF_PRESERVED_FAQ_HEADLINE', {}).get(lang, 'FAQ')
         if str(meta.get('event_faq_items') or '0') != str(len(faq)):
             raise ValueError('Проверка карточки ' + lang + ': неверное количество вопросов FAQ')
         for number, item in enumerate(faq):
@@ -362,7 +396,8 @@ def verify_publication(config, ids, row, entries, mappings, attr_ids, require_pu
             normalized, error = parse_datetime(row.get(key))
             if error:
                 raise ValueError('Проверка карточки ' + lang + ': неверная дата ' + key)
-            expected[field] = datetime.strptime(normalized, '%Y-%m-%d %H:%M').strftime('%Y%m%d') if normalized else ''
+            if normalized:
+                expected[field] = datetime.strptime(normalized, '%Y-%m-%d %H:%M').strftime('%Y%m%d')
         if any(str(meta.get(key, '')) != str(value) for key, value in expected.items()):
             wrong = [key for key, value in expected.items() if str(meta.get(key, '')) != str(value)]
             raise ValueError('Проверка карточки ' + lang + ': не сохранились ' + ', '.join(wrong))
@@ -410,11 +445,14 @@ def required_headers(headers):
         raise ValueError('Для трёх языков отсутствуют колонки: ' + ', '.join(missing))
 
 
-def validate_roots():
-    roots = json.loads(os.getenv('CATEGORY_ROOT_MAP_JSON', '{}'))
-    for lang in LANGUAGES:
-        if not roots or any(not isinstance(value, dict) or int(value.get(lang + '_parent_id') or 0) <= 0 for value in roots.values()):
-            raise ValueError('Отсутствует корневая категория ' + lang)
+def validate_roots(row, block):
+    from category_catalog import category_pairs, norm
+    roots = {norm(k): v for k, v in json.loads(os.getenv('CATEGORY_ROOT_MAP_JSON', '{}')).items()}
+    for parent, _ in category_pairs(row, block):
+        value = roots.get(norm(parent), {})
+        for lang in LANGUAGES:
+            if not isinstance(value, dict) or int(value.get(lang + '_parent_id') or 0) <= 0:
+                raise ValueError('Отсутствует корневая категория ' + parent + '/' + lang)
 
 
 def process_trilingual(m, index, original, following, headers):
@@ -444,7 +482,7 @@ def process_trilingual(m, index, original, following, headers):
             row.update(updates)
     try:
         source_title(row)
-        validate_roots()
+        validate_roots(row, block)
         if native == 'es':
             validate_spanish_row(row, headers, config['wp_url'], require_title=False)
         validate_block(block)
@@ -460,12 +498,27 @@ def process_trilingual(m, index, original, following, headers):
 def _process(m, config, country, third, index, row, block, headers, write):
     native = country.language
     regulations_url = m.unwrap_google_viewer_url(row.get('REGULATIONS', ''))
-    website, _ = m.extract_text_from_url(row.get('WEBSITE', ''))
+    website, website_pdf = m.extract_text_from_url(row.get('WEBSITE', ''))
+    website_file = None
+    if website_pdf:
+        with open(website_pdf, 'rb') as source:
+            website_file = ('website.pdf', source.read())
     regulations, pdf = m.extract_text_from_url(regulations_url) if regulations_url else ('', None)
     errors = m.validate_source_texts(website_url=row.get('WEBSITE', ''), website_text=website,
-        regulations_url=regulations_url, regulations_text=regulations, regulations_pdf_path=pdf)
+        regulations_url=regulations_url, regulations_text=regulations, regulations_pdf_path=pdf, website_pdf_path=website_pdf)
     if errors:
         raise ValueError('; '.join(errors))
+    from _2_content_generation import source_parse_failures
+    row['_RF_IMPORT_WARNINGS'] = source_parse_failures(row.get('WEBSITE', ''), website,
+        regulations_url, regulations, pdf, website_pdf)
+    if not (regulations or '').strip() and not pdf:
+        regulations_url = ''
+    if country.code == 'es':
+        from rf_spain_location import resolve_spanish_location
+        try:
+            resolve_spanish_location(row)
+        except ValueError:
+            row['_RF_IMPORT_WARNINGS'].append('Spanish location not matched; no province was guessed.')
     if row.get('_RF_IMPORT_SCOPE'):
         from import_identity import identity_key, identity_request
         key = identity_key(row['_RF_IMPORT_SCOPE'], 'product', native)
@@ -514,6 +567,8 @@ def _process(m, config, country, third, index, row, block, headers, write):
     if m.SKIP_AI:
         raise ValueError('Трёхъязычный импорт требует настоящие тексты: SKIP_AI должен быть false')
     file_ids = []
+    if website_file:
+        file_ids.append(m.openai.files.create(file=website_file, purpose='assistants').id)
     if pdf:
         with open(pdf, 'rb') as source:
             file_ids.append(m.openai.files.create(file=source, purpose='assistants').id)
@@ -530,6 +585,8 @@ def _process(m, config, country, third, index, row, block, headers, write):
             break
         try:
             prompt=source_prompt
+            if error and not repair_policy:
+                prompt='Correct the previous response. Validation error: '+str(error)+'\nPreserve the same facts and item counts in all three languages.\n\n'+source_prompt
             if repair_policy:
                 prompt='Repair the cancellation translations. Validation error: '+str(error)+'\nConfirmed policy: '+str(first.get('cancellation_source'))+'\n\n'+source_prompt
             reply=m.call_openai_assistant(prompt,file_ids=file_ids,trilingual=True,request_budget=budget,repair_policy=repair_policy)
@@ -585,6 +642,7 @@ def _process(m, config, country, third, index, row, block, headers, write):
     generated = dict(row, **updates)
     for lang in LANGUAGES:
         validate_translation(content(generated,lang),content(generated,'en'))
+    retain_existing_content(config, row, updates, result)
     if not m.SKIP_IMAGE:
         image = m.generate_image(result['image_prompt'])
         if not image:
@@ -666,6 +724,7 @@ def _process(m, config, country, third, index, row, block, headers, write):
         token = activate_profile(profile)
         try:
             data = dict(row)
+            data['_RF_PRESERVED_ACF_FIELDS'] = row.get('_RF_PRESERVED_ACF_FIELDS', {}).get(lang, [])
             for key in ('title', *FIELDS):
                 data['RACE NAME (PT)' if key == 'title' else FIELDS[key] + ' (PT)'] = row[column(key, lang)]
             data['CATEGORY_IDS_PT'] = [{'id': cid} for cid in row['_RF_CATEGORY_PLAN']['ids'][lang]]

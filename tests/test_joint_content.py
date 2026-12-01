@@ -179,3 +179,16 @@ def test_request_budget_counts_actual_calls(monkeypatch):
     with pytest.raises(ValueError,match='budget'):
         generation._budgeted_response({'model':'test'},budget)
     assert call.call_count==3
+
+
+def test_benefits_must_have_same_number_of_items():
+    payload=sample();payload.update(benefits=['Water','Medal'],benefits_pt=['Água','Medalha'],benefits_es=['Agua'])
+    with pytest.raises(ValueError,match='benefits'):
+        validate_joint_result(payload)
+    payload['benefits_es']=['Agua','Medalla']
+    assert validate_joint_result(payload)['benefits_es']=='Agua\nMedalla'
+
+
+def test_wrapping_inside_one_benefit_is_not_an_extra_item():
+    payload=sample();payload.update(benefits=['Water\nat finish'],benefits_pt=['Água na chegada'],benefits_es=['Agua en la meta'])
+    assert validate_joint_result(payload)['benefits']=='Water at finish'

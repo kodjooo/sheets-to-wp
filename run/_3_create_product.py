@@ -549,6 +549,11 @@ def _build_acf_fields_partial(data):
     result = {k: v for k, v in fields.items() if v not in ("", None, [])}
     if data.get('_RF_CLEAR_COORDINATES'):
         result.update(event_latitude='', event_longitude='')
+    if data.get('_RF_PRESERVE_LOCATION'):
+        for field in ('event_location_text', 'event_latitude', 'event_longitude'):
+            result.pop(field, None)
+    for field in data.get('_RF_PRESERVED_ACF_FIELDS', []):
+        result.pop(field, None)
     return result
 
 

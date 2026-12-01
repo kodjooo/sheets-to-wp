@@ -72,11 +72,15 @@ def test_missing_es_column_rejected(es_settings):
         validate_spanish_row(row, row, 'https://dev.example.test')
 
 
-def test_missing_geography_rejected(es_settings):
+def test_missing_geography_keeps_country_without_guessing(es_settings):
     row = spanish_row()
     row['LOCATION (CITY)'] = ''
-    with pytest.raises(ValueError, match='Муниципалитет'):
-        validate_spanish_row(row, row, 'https://dev.example.test')
+    validate_spanish_row(row, row, 'https://dev.example.test')
+    token = activate_profile(ES)
+    try:
+        assert primary_metadata(row) == [{'key':'_rf_location_country','value':'es'}]
+    finally:
+        reset_profile(token)
 
 
 def test_preview_does_not_require_enabling_writes(es_settings, monkeypatch):
@@ -105,7 +109,7 @@ def test_pt_metadata_unchanged():
 
 
 def test_invalid_category_map_rejected(es_settings, monkeypatch):
-    row = spanish_row()
+    row = dict(spanish_row(), CATEGORY='Running')
     monkeypatch.setenv('CATEGORY_ROOT_MAP_JSON', '{"Running": []}')
     with pytest.raises(ValueError, match='es_parent_id'):
         validate_spanish_row(row, row, 'https://dev.example.test')

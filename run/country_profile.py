@@ -119,12 +119,18 @@ def normalize_native_headings(payload):
 
 def primary_metadata(row):
     extra = ([{'key': '_rf_import_location_key', 'value': row['_RF_IMPORT_LOCATION_KEY']}]
-             if '_RF_IMPORT_LOCATION_KEY' in row else [])
+             if row.get('_RF_IMPORT_LOCATION_KEY') else [])
+    if row.get('_RF_PRESERVE_LOCATION'):
+        return []
     if active_profile().code == 'pt':
         value = row.get('RF_MUNICIPALITY_NAME')
         return ([{'key': '_rf_location_municipality_name', 'value': value}] if value else []) + extra
     from rf_spain_location import resolve_spanish_location
-    municipality, province = resolve_spanish_location(row)
+    try:
+        municipality, province = resolve_spanish_location(row)
+    except ValueError:
+        # Как в PT: неизвестная география не заменяет прежнюю и не блокирует черновик.
+        return [{'key': '_rf_location_country', 'value': 'es'}] + extra
     return [{'key': '_rf_location_country', 'value': 'es'},
             {'key': '_rf_location_municipality_name', 'value': municipality},
             {'key': '_rf_location_province_name', 'value': province}] + extra
@@ -144,12 +150,10 @@ def validate_spanish_row(row, headers, wp_url, require_enabled=True, require_tit
         raise ValueError('Отсутствуют колонки: ' + ', '.join(missing))
     if require_title and not str(row.get('RACE NAME (ES)') or '').strip():
         raise ValueError('Пустое название RACE NAME (ES)')
-    from rf_spain_location import resolve_spanish_location
-    resolve_spanish_location(row)
     roots = json.loads(os.getenv('CATEGORY_ROOT_MAP_JSON', '{}'))
     if not isinstance(roots, dict) or not roots or any(
             not isinstance(item, dict) or not str(item.get('es_parent_id', '')).isdigit()
             or not str(item.get('en_parent_id', '')).isdigit()
             or int(item['es_parent_id']) <= 0 or int(item['en_parent_id']) <= 0
-            for item in roots.values()):
+            for key, item in roots.items() if str(key).strip().casefold() == str(row.get('CATEGORY', '')).strip().casefold()):
         raise ValueError('Для Испании нужны es_parent_id/en_parent_id в CATEGORY_ROOT_MAP_JSON')

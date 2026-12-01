@@ -69,7 +69,7 @@ def workflow(monkeypatch):
         targets.setdefault(key,200+len(targets))
         assert not existing or int(existing)==targets[key]
         return targets[key]
-    monkeypatch.setenv('CATEGORY_ROOT_MAP_JSON',json.dumps({'Running':{'pt_parent_id':1,'es_parent_id':2,'en_parent_id':3}}))
+    monkeypatch.setenv('CATEGORY_ROOT_MAP_JSON',json.dumps({'Running':{'pt_parent_id':1,'es_parent_id':2,'en_parent_id':3}, 'Cycling':{'pt_parent_id':4,'es_parent_id':5,'en_parent_id':6}}))
     monkeypatch.setenv('ENABLE_SPAIN','true');monkeypatch.setenv('SPAIN_WP_HOST','example.test')
     monkeypatch.setattr(m,'SKIP_AI',False);monkeypatch.setattr(m,'SKIP_IMAGE',True)
     monkeypatch.setattr(m,'_batch_update_cells',write)
@@ -489,9 +489,9 @@ def test_geocoder_outage_keeps_draft_creation_optional(workflow,monkeypatch):
     monkeypatch.setattr(m,'get_coordinates_with_city_fallback',Mock(return_value=(None,None)))
     workflow.run()
     assert workflow.row['STATUS']=='Published'
-    assert 'no map coordinates' in workflow.row['NOTE']
+    assert 'could not be geocoded' in workflow.row['NOTE']
     assert len(workflow.created)==1
-    assert all(p['_RF_CLEAR_COORDINATES'] for p in workflow.payloads)
+    assert all(not p['_RF_CLEAR_COORDINATES'] for p in workflow.payloads)
 
 
 def test_policy_repair_keeps_generated_content(workflow,monkeypatch):
@@ -503,3 +503,11 @@ def test_policy_repair_keeps_generated_content(workflow,monkeypatch):
     assert m.call_openai_assistant.call_count==2
     assert m.call_openai_assistant.call_args_list[1].kwargs['repair_policy'] is True
     assert w.row['SUMMARY (ES)']==good['summary_es']
+
+
+def test_preview_accepts_historic_title_column_for_spain(workflow,monkeypatch):
+    from preview_country_import import preview
+    monkeypatch.setenv('NEW_EVENT_LANGUAGES','pt,es,en')
+    workflow.row.update(COUNTRY='Spain',**{'RACE NAME (ES)':'','LOCATION (CITY)':'Unlisted QA municipality'})
+    result=preview([workflow.row],workflow.headers,'https://example.test')[0]
+    assert result['ready'] and result['title']==workflow.row['RACE NAME (PT)']

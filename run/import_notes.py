@@ -22,6 +22,7 @@ _TRANSLATIONS = {
     'повторяется ID вариации': 'duplicate variation ID',
     'требуется цена числом, включая 0 для бесплатного участия': 'enter a numeric price, including 0 for free entry',
     'Не определены координаты': 'Location coordinates could not be determined; check LOCATION and LOCATION (CITY)',
+    'В benefits трёх языков различается количество пунктов': 'Benefit item counts differ across PT/EN/ES',
     'Нарушен паритет трёх языков': 'Content is missing in one or more languages',
     'В общем ответе отсутствует поле': 'The generated response is missing field',
     'Пустое обязательное поле': 'The generated response has an empty required field',
