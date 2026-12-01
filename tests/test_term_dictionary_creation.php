@@ -34,9 +34,11 @@ class DB {
  function query($q){if($q==='START TRANSACTION')$this->backup=$GLOBALS['terms'];elseif($q==='ROLLBACK'){$GLOBALS['terms']=$this->backup;$this->rolled=true;}elseif($q!=='COMMIT')throw new RuntimeException($q);return true;}
 }
 require __DIR__.'/../wordpress/rf-import-languages.php';
-class Request {function get_param($key){return [['attribute_id'=>3,'labels'=>['en'=>'Walking','pt'=>'Caminhada','es'=>'Senderismo']]];}}
+class Request {function get_param($key){if($key!=='items')return null;return [['attribute_id'=>3,'labels'=>['en'=>'Walking','pt'=>'Caminhada','es'=>'Senderismo']]];}}
 function check($v){if(!$v)throw new RuntimeException('Проверка создания справочника не пройдена');}
 function setup_terms(){global $wpdb,$terms,$language,$created_contexts,$break_existing;$wpdb=new DB();$language='pt';$created_contexts=[];$break_existing=false;$terms=[];foreach([61=>['en','Walking'],138=>['pt','Caminhada']] as $id=>[$lang,$name])$terms[$id]=['term_id'=>$id,'term_taxonomy_id'=>$id,'name'=>$name,'slug'=>strtolower($name),'taxonomy'=>'pa_running','lang'=>$lang,'trid'=>884];}
+class VerifyRequest extends Request {function get_param($key){return $key==='verify_only'?true:parent::get_param($key);}}
+setup_terms();$before=$terms;$check=rf_import_ensure_terms_exact(new VerifyRequest());check($check===['verified'=>true]&&$terms===$before&&$created_contexts===[]);
 setup_terms();$result=rf_import_ensure_terms_exact(new Request());check(!is_wp_error($result)&&$result['items'][0]['pt']['id']===138&&$created_contexts===['es']&&$language==='pt');$ids=array_keys($terms);$result=rf_import_ensure_terms_exact(new Request());check(!is_wp_error($result)&&array_keys($terms)===$ids);
 setup_terms();$terms[138]['name']='Senderismo';$before=$terms;$result=rf_import_ensure_terms_exact(new Request());check(is_wp_error($result)&&$result->code==='rf_dictionary_label'&&$wpdb->rolled&&$terms===$before);
 setup_terms();$before=$terms;$break_existing=true;$result=rf_import_ensure_terms_exact(new Request());check(is_wp_error($result)&&$result->code==='rf_dictionary_replaced'&&$wpdb->rolled&&$terms===$before);

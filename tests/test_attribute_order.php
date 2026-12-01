@@ -1,6 +1,7 @@
 <?php
 // Изолированная проверка без загрузки WordPress и без записи в БД.
 define('ABSPATH', __DIR__);
+function add_action(...$args) {}
 require __DIR__.'/../wordpress/rf-import-attribute-integrity.php';
 function check($value) { if (!$value) { throw new RuntimeException('Проверка порядка не пройдена'); } }
 $input = ['pa_distance'=>['name'=>'pa_distance','position'=>0,'value'=>'','is_visible'=>1,'is_taxonomy'=>1,'is_variation'=>1], 'pa_race-start-date'=>['name'=>'pa_race-start-date','position'=>0], 'pa_running'=>['name'=>'pa_running','position'=>0]];

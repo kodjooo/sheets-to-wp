@@ -191,6 +191,12 @@ function rf_import_ensure_terms_exact( $request ) {
             if(!rf_import_label_matches_language($item['labels'][$lang],$lang,$labels['en']))return new WP_Error('rf_invalid_label_language','Подпись не соответствует языку',array('status'=>400));
         }
     }
+    foreach($items as $item){
+        $taxonomy=wc_attribute_taxonomy_name_by_id((int)$item['attribute_id']);
+        $error=rf_import_check_dictionary_baseline($taxonomy,array('english'=>$item['labels']['en']));
+        if($error)return $error;
+    }
+    if($request->get_param('verify_only'))return array('verified'=>true);
     $tables=array($wpdb->terms,$wpdb->term_taxonomy,$wpdb->termmeta,$wpdb->prefix.'icl_translations');
     $engines=(int)$wpdb->get_var($wpdb->prepare("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name IN (%s,%s,%s,%s) AND engine='InnoDB'",...$tables));
     if($engines!==4)return new WP_Error('rf_dictionary_transactions','Для безопасного изменения справочника нужны транзакции',array('status'=>503));
@@ -198,7 +204,7 @@ function rf_import_ensure_terms_exact( $request ) {
     foreach ( $items as $item ) {
         $taxonomy = wc_attribute_taxonomy_name_by_id( (int) $item['attribute_id'] );
         $type = 'tax_' . $taxonomy;
-        $baseline_error = rf_import_check_dictionary_baseline($taxonomy);
+        $baseline_error = rf_import_check_dictionary_baseline($taxonomy,array('english'=>$item['labels']['en']));
         if ($baseline_error) { return $baseline_error; }
         $lock = 'rf_terms_' . md5( $taxonomy . $item['labels']['en'] );
         if ( '1' !== (string) $wpdb->get_var( $wpdb->prepare( 'SELECT GET_LOCK(%s,10)', $lock ) ) ) {
@@ -298,7 +304,7 @@ function rf_import_apply_options_exact( $request ) {
             if ( ! $taxonomy || ! taxonomy_exists( $taxonomy ) || empty( $attr['term_ids'] ) || ! is_array( $attr['term_ids'] ) ) {
                 return new WP_Error( 'rf_invalid_option_attribute', 'Неизвестный атрибут', array( 'status' => 400 ) );
             }
-            if(!isset($checked_baselines[$taxonomy])){ $error=rf_import_check_dictionary_baseline($taxonomy);if($error)return $error;$checked_baselines[$taxonomy]=true; }
+            $error=rf_import_check_dictionary_baseline($taxonomy,array('ids'=>$attr['term_ids']));if($error)return $error;
             foreach ( $attr['term_ids'] as $term_id ) {
                 $raw = rf_import_raw_term( $taxonomy, 'term_id', (int) $term_id );
                 $actual_lang = $raw['lang'] ?? '';

@@ -37,6 +37,7 @@ def test_portuguese_event_in_spanish_stays_portuguese():
 
 @pytest.fixture
 def workflow(monkeypatch):
+    monkeypatch.setattr(tri, 'preflight_dictionary', lambda *args: None)
     native_result={'summary':'English summary','org_info':'English info','benefits':'Water','faq':'Q: Time?\nA: Morning.',
         'summary_pt':'Native summary','org_info_pt':'Native info','benefits_pt':'Agua','faq_pt':'Q: Time?\nA: Morning.',
         'title':'English race','title_pt':'Corrida','title_es':'Carrera',
@@ -412,3 +413,17 @@ def test_distance_is_last_after_custom_attributes_in_all_languages(workflow, pro
     w.row['STATUS'] = 'Revised (complete)'
     w.run(profile)
     assert first == {key: value for key, value in w.row.items() if ' ID ' in key}
+
+
+def test_dictionary_preflight_is_read_only_and_scoped(monkeypatch):
+    import importlib
+    module = importlib.import_module('_5_taxonomy_and_attributes')
+    monkeypatch.setattr(module, '_list_all_attributes', lambda: [{'name':'Running','id':5}])
+    monkeypatch.setattr(tri, 'auth_token', lambda cfg: 'test-token')
+    posted=[]
+    class Response:
+        status_code=200
+        def json(self):return {'verified':True}
+    monkeypatch.setattr(tri.requests,'post',lambda url,**kwargs: posted.append(kwargs['json']) or Response())
+    tri.preflight_dictionary({'wp_url':'https://example.test'}, [(2,{'ATTRIBUTE':'Running','VALUE':'Trail Run'})])
+    assert posted==[{'items':[{'attribute_id':5,'labels':{'en':'Trail Run','pt':'Trail Run','es':'Carrera de montaña'}}],'verify_only':True}]

@@ -79,3 +79,49 @@ function rf_import_label_matches_language( $name, $language, $english = null ) {
     foreach($groups as $group){$all=array_merge(...array_values($group));$needle=$normalize($english??$name);if(!in_array($needle,array_map($normalize,$all),true))continue;return isset($group[$language])&&in_array($normalize($name),array_map($normalize,$group[$language]),true);}
     return $english !== null ? rf_import_label_matches_language($name,$language) : true;
 }
+
+// WPML не должен создавать одноимённый перевод вместо уже существующего.
+function rf_import_preserve_term_groups_on_save($post_id,$terms,$tt_ids,$taxonomy,$append,$old_tt_ids) {
+    $callback=array('WPML_Terms_Translations','set_object_terms_action');
+    $mapping_key=(int)$post_id.'|'.$taxonomy;
+    if(!empty($GLOBALS['rf_term_save_mapping'][$mapping_key]))return;
+    if(!str_starts_with($taxonomy,'pa_') || get_post_type($post_id)!=='product'){
+        return call_user_func_array($callback,func_get_args());
+    }
+    $lang=apply_filters('wpml_element_language_code',null,array('element_id'=>(int)$post_id,'element_type'=>'post_product'));
+    if(!$lang)return call_user_func_array($callback,func_get_args());
+    global $wpdb;$mapped=array();$changed=false;
+    if($append){$tt_ids=$wpdb->get_col($wpdb->prepare("SELECT r.term_taxonomy_id FROM {$wpdb->term_relationships} r JOIN {$wpdb->term_taxonomy} tt USING(term_taxonomy_id) WHERE r.object_id=%d AND tt.taxonomy=%s",(int)$post_id,$taxonomy));}
+    foreach($tt_ids as $ttid){
+        $source=$wpdb->get_row($wpdb->prepare("SELECT tt.term_id,i.language_code AS lang,i.trid FROM {$wpdb->term_taxonomy} tt LEFT JOIN {$wpdb->prefix}icl_translations i ON i.element_id=tt.term_taxonomy_id AND i.element_type=CONCAT('tax_',tt.taxonomy) WHERE tt.term_taxonomy_id=%d AND tt.taxonomy=%s",(int)$ttid,$taxonomy),ARRAY_A);
+        if(!$source || !$source['trid']){
+            rf_term_audit_write('term_save_unresolved',array('product_id'=>(int)$post_id,'taxonomy'=>$taxonomy,'ttid'=>(int)$ttid));return;
+        }
+        if($source['lang']===$lang){$mapped[]=(int)$source['term_id'];continue;}
+        $ids=$wpdb->get_col($wpdb->prepare("SELECT tt.term_id FROM {$wpdb->term_taxonomy} tt JOIN {$wpdb->prefix}icl_translations i ON i.element_id=tt.term_taxonomy_id AND i.element_type=CONCAT('tax_',tt.taxonomy) WHERE tt.taxonomy=%s AND i.trid=%d AND i.language_code=%s",$taxonomy,(int)$source['trid'],$lang));
+        if(count($ids)!==1){rf_term_audit_write('term_save_unresolved',array('product_id'=>(int)$post_id,'taxonomy'=>$taxonomy,'trid'=>(int)$source['trid'],'language'=>$lang));return;}
+        $mapped[]=(int)$ids[0];$changed=true;
+    }
+    if(!$changed)return call_user_func_array($callback,func_get_args());
+    // Повторный штатный вызов уже с терминами языка карточки: рекурсия завершается.
+    $previous=apply_filters('wpml_current_language',null);
+    try{
+        do_action('wpml_switch_language',$lang);
+        $GLOBALS['rf_term_save_mapping'][$mapping_key]=true;
+        $saved=wp_set_object_terms((int)$post_id,array_values(array_unique($mapped)),$taxonomy,true);
+        if(!is_wp_error($saved)){
+            // wp_remove_object_terms повторно переводит ID и может удалить нужный перевод.
+            // Удаляем только лишние сырые связи текущей карточки, не меняя общий словарь.
+            $keep=implode(',',array_map('intval',$mapped));
+            $wpdb->query($wpdb->prepare("DELETE r FROM {$wpdb->term_relationships} r JOIN {$wpdb->term_taxonomy} tt USING(term_taxonomy_id) WHERE r.object_id=%d AND tt.taxonomy=%s AND tt.term_id NOT IN ($keep)",(int)$post_id,$taxonomy));
+            wp_cache_delete((int)$post_id,$taxonomy.'_relationships');
+            wp_update_term_count(array_merge(array_map('intval',$tt_ids),array_map('intval',$saved)),$taxonomy);
+        }
+    }finally{unset($GLOBALS['rf_term_save_mapping'][$mapping_key]);do_action('wpml_switch_language',$previous);}
+    rf_term_audit_write('term_save_mapped_existing',array('product_id'=>(int)$post_id,'taxonomy'=>$taxonomy,'language'=>$lang,'before_ttids'=>array_map('intval',$tt_ids),'after_term_ids'=>$mapped,'success'=>!is_wp_error($saved)));
+}
+add_action('wp_loaded',function(){
+    $callback=array('WPML_Terms_Translations','set_object_terms_action');
+    $priority=has_action('set_object_terms',$callback);
+    if($priority!==false){remove_action('set_object_terms',$callback,$priority);add_action('set_object_terms','rf_import_preserve_term_groups_on_save',$priority,6);}
+},100);

@@ -399,6 +399,11 @@ def process_trilingual(m, index, original, following, headers):
         if child.get('DISTANCE') or child.get('ATTRIBUTE'):
             block.append((child_index, dict(child)))
 
+    # Отсутствующее время не превращаем в фиктивный термин или дату.
+    for _, variation in block:
+        if str(variation.get('RACE START TIME') or '').strip().casefold() == 'no value':
+            variation['RACE START TIME'] = ''
+
     def write(updates, row_index=index):
         # Запись явных языковых колонок без адаптера PT→ES.
         m._batch_update_cells(row_index, updates, headers)
@@ -411,6 +416,7 @@ def process_trilingual(m, index, original, following, headers):
             validate_spanish_row(row, headers, config['wp_url'], require_title=False)
         validate_block(block)
         write({'LANGUAGE SCHEME': SCHEME})
+        preflight_dictionary(config, block)
         row['_RF_CATEGORY_PLAN'] = resolve_categories(config, row, block)
         _process(m, config, country, third, index, row, block, headers, write)
     except Exception as error:
@@ -592,3 +598,30 @@ def _process(m, config, country, third, index, row, block, headers, write):
     write(updates)
     write({'STATUS': m.STATUS_PUBLISHED_INCOMPLETE if incomplete else m.STATUS_PUBLISHED})
     logging.info('Трёхъязычная обработка завершена: ID=%s products=%s', row.get('ID'), ids)
+
+
+def preflight_dictionary(config, block):
+    """Проверяем только известные значения до платной генерации, без записи в WP."""
+    specs = []
+    for _, row in block:
+        name, value = row.get('ATTRIBUTE'), row.get('VALUE')
+        labels = known_labels(value) if value else None
+        if name and labels and (name, labels) not in specs:
+            specs.append((name, labels))
+    if not specs:
+        return
+    from _5_taxonomy_and_attributes import _list_all_attributes
+    attributes = {a['name'].casefold(): a['id'] for a in _list_all_attributes()}
+    items = [{'attribute_id': attributes[name.casefold()], 'labels': labels}
+             for name, labels in specs if name.casefold() in attributes]
+    if not items:
+        return
+    config['_import_jwt'] = auth_token(config)
+    response = requests.post(config['wp_url'].rstrip('/') + '/wp-json/custom-api/v1/ensure-import-terms/',
+        headers={'Authorization': 'Bearer ' + config['_import_jwt']},
+        json={'items': items, 'verify_only': True}, timeout=45)
+    if response.status_code >= 400:
+        detail = response.json()
+        raise ValueError('Справочник до генерации: ' + str(detail.get('code', response.status_code)) + ' — ' + str(detail.get('message', '')))
+    if not response.json().get('verified'):
+        raise ValueError('WordPress не подтвердил предварительную проверку справочника')

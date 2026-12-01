@@ -373,6 +373,8 @@ def run_automation(event_id=None):
             raise ValueError('Адресный запуск требует ровно одну строку с ID=' + requested_id)
         logging.info('Адресный запуск только ID=%s', requested_id)
 
+    attempted_ids = []
+    completed_ids = []
     changed_websites = []
     selected_country = process_country()
     event_limit = positive_limit("MAX_EVENTS_PER_RUN")
@@ -405,6 +407,7 @@ def run_automation(event_id=None):
             if event_limit and event_attempts >= event_limit:
                 continue
             event_attempts += 1
+            attempted_ids.append(str(row.get('ID') or 'row:'+str(row_index)))
             is_incomplete = status == STATUS_REVISED_INCOMPLETE.lower()
             logging.info(f"📌 Обработка {row.get('STATUS')} (ID={row.get('ID')})")
 
@@ -415,6 +418,7 @@ def run_automation(event_id=None):
                 from trilingual_import import language_scheme, process_trilingual
                 if language_scheme(row) == 'PT_ES_EN':
                     process_trilingual(sys.modules[__name__], row_index, row, rows[i + 1:], headers)
+                    completed_ids.append(attempted_ids[-1])
                     continue
                 if profile == ES:
                     validate_spanish_row(row, headers, config['wp_url'])
@@ -828,6 +832,7 @@ def run_automation(event_id=None):
                     "WEBSITE SNAPSHOT HASH": snapshot_hash
                 }, headers)
 
+                completed_ids.append(attempted_ids[-1])
                 logging.info(
                     "✅ Published ID=%s EN=%s PT=%s MODE=%s",
                     row.get("ID"),
@@ -892,6 +897,13 @@ def run_automation(event_id=None):
         if not sent:
             logging.warning("⚠️ Не удалось отправить агрегированное Telegram-уведомление (%s изменений).", len(changed_websites))
 
+    failed_ids = [value for value in attempted_ids if value not in completed_ids]
+    summary = {'attempted': len(attempted_ids), 'completed': len(completed_ids), 'failed': len(failed_ids), 'failed_ids': failed_ids}
+    logging.log(logging.WARNING if failed_ids else logging.INFO,
+                'Итог импорта: обработано=%s, завершено=%s, с ошибками=%s, ID=%s',
+                summary['attempted'], summary['completed'], summary['failed'], ', '.join(failed_ids))
+    return summary
+
 def main():
     """Основная функция с расписанием"""
     moscow_tz = pytz.timezone(TIMEZONE)
@@ -917,8 +929,11 @@ def main():
         try:
             # Запуск по расписанию
             logging.info("🔄 Запуск по расписанию")
-            run_automation()
-            logging.info("✅ Запуск по расписанию завершен успешно")
+            summary = run_automation()
+            if isinstance(summary, dict) and summary.get('failed'):
+                logging.warning('Запуск по расписанию завершён с ошибками отдельных мероприятий: %s', summary['failed'])
+            else:
+                logging.info("✅ Запуск по расписанию завершен успешно")
 
         except Exception as e:
             logging.exception("❌ Ошибка при запуске по расписанию")

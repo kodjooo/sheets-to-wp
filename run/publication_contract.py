@@ -57,6 +57,8 @@ def validate_block(block):
             raise ValueError(f'Row {index}, PRICE CHANGES: {error}')
         for key in ('RACE START DATE', 'RACE START TIME'):
             value = str(row.get(key) or '').strip()
+            if key == 'RACE START TIME' and value.casefold() == 'no value':
+                value = ''
             if value:
                 _, error = parse_datetime(value if key.endswith('DATE') else '2000-01-01 ' + value)
                 if error:

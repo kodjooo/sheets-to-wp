@@ -157,3 +157,10 @@ def test_future_trail_import_uses_canonical_labels_without_ai(value, monkeypatch
     labels = {'en': 'Trail Run', 'pt': 'Trail Run', 'es': 'Carrera de montaña'}
     assert contract.known_labels(value) == labels
     assert contract.label_catalog([(2, {'ATTRIBUTE':'Running', 'VALUE':value})])[value] == labels
+
+
+def test_no_value_time_is_optional_but_bad_time_is_still_rejected():
+    block=rows();block[0][1]['RACE START TIME']='NO VALUE'
+    validate_block(block)
+    block[0][1]['RACE START TIME']='25:90'
+    with pytest.raises(ValueError,match='RACE START TIME'):validate_block(block)

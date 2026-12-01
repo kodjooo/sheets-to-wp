@@ -62,10 +62,19 @@ foreach(array('created_term','edited_term','delete_term') as $hook){add_action($
 add_action('pre_delete_term',function($term,$taxonomy){if(str_starts_with($taxonomy,'pa_'))rf_term_audit_write('term_before_delete',array('taxonomy'=>$taxonomy,'term_id'=>$term,'state'=>rf_term_audit_state($taxonomy,(int)$term)));},0,2);
 add_action('shutdown',function(){foreach($GLOBALS['rf_term_audit_pending']??array() as $entry){$entry['after']=rf_term_audit_state($entry['taxonomy'],$entry['term_id']);rf_term_audit_write('language_change_interrupted',$entry);}},PHP_INT_MAX);
 
-function rf_import_check_dictionary_baseline($taxonomy) {
+function rf_import_check_dictionary_baseline($taxonomy, $scope=null) {
     $file=rf_term_audit_directory().'/baseline.json';if(!is_file($file))return null;
     $baseline=json_decode(file_get_contents($file),true);if(!is_array($baseline)||empty($baseline['terms'])||!is_array($baseline['terms']))return new WP_Error('rf_dictionary_baseline','Повреждён контрольный снимок справочника',array('status'=>503));
-    foreach($baseline['terms'] as $expected){if(!is_array($expected)||array_diff(array('taxonomy','term_id','lang','trid','name'),array_keys($expected)))return new WP_Error('rf_dictionary_baseline','Неполный контрольный снимок справочника',array('status'=>503));if($expected['taxonomy']!==$taxonomy)continue;$actual=rf_import_raw_term($taxonomy,'term_id',(int)$expected['term_id']);
+    $groups=null;
+    if(is_array($scope)){
+        $groups=array();
+        foreach($baseline['terms'] as $record){
+            $english=isset($scope['english']) && ($record['lang']??'')==='en' && strtolower(trim($record['name']??''))===strtolower(trim($scope['english']));
+            $by_id=in_array((int)($record['term_id']??0),array_map('intval',$scope['ids']??array()),true);
+            if(($record['taxonomy']??'')===$taxonomy && ($english||$by_id))$groups[]=(int)$record['trid'];
+        }
+    }
+    foreach($baseline['terms'] as $expected){if(!is_array($expected)||array_diff(array('taxonomy','term_id','lang','trid','name'),array_keys($expected)))return new WP_Error('rf_dictionary_baseline','Неполный контрольный снимок справочника',array('status'=>503));if($expected['taxonomy']!==$taxonomy || ($groups!==null && !in_array((int)$expected['trid'],$groups,true)))continue;$actual=rf_import_raw_term($taxonomy,'term_id',(int)$expected['term_id']);
         if(!$actual||$actual['lang']!==$expected['lang']||(int)$actual['trid']!==(int)$expected['trid']||$actual['name']!==$expected['name']){
             rf_term_audit_write('dictionary_baseline_mismatch',array('expected'=>$expected,'actual'=>$actual));return new WP_Error('rf_dictionary_changed','Изменились общие переводы атрибутов; требуется проверка справочника',array('status'=>409));
         }
