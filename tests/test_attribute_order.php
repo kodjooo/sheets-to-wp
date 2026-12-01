@@ -1,4 +1,5 @@
 <?php
+function add_filter(...$a){}
 // Изолированная проверка без загрузки WordPress и без записи в БД.
 define('ABSPATH', __DIR__);
 function add_action(...$args) {}

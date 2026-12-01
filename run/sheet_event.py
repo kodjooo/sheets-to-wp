@@ -1,0 +1,263 @@
+"""Проверка исходного блока и привязка записей к ячейкам на время импорта."""
+from contextvars import ContextVar
+from contextlib import contextmanager
+import fcntl
+import json
+from decimal import Decimal, InvalidOperation
+import os
+import uuid
+import time
+import logging
+from import_identity import identity_key
+
+ACTIVE = ContextVar('sheet_event', default=None)
+
+
+def canonical(value):
+    if value is None:
+        return ''
+    text = str(value).strip()
+    try:
+        return str(Decimal(text).normalize()) if text and not any(c in text for c in '/:') else text
+    except InvalidOperation:
+        return text
+
+
+def retry_sheet(operation):
+    for attempt in range(7):
+        try:
+            return operation()
+        except Exception as error:
+            response = getattr(error, 'response', None)
+            status = getattr(response, 'status_code', None)
+            if status not in (429, 500, 502, 503, 504) or attempt == 6:
+                raise
+            delay = min(60, 2 ** (attempt + 1))
+            if status == 429:
+                delay = max(30, delay)
+            logging.warning('Google Sheets temporarily unavailable; retry in %ss', delay)
+            time.sleep(delay)
+
+
+class EventSheet:
+    def __init__(self, sheet, index, row, following, headers, wp_url):
+        self.sheet, self.index = sheet, index
+        self.headers = list(headers)
+        self.rows = [(index, row)]
+        self.event_rows = [(index, row)]
+        boundary = None
+        for number, child in following:
+            self.rows.append((number, child))
+            if any(canonical(child.get(k)) for k in ('ID', 'STATUS', 'RACE NAME', 'RACE NAME (PT)', 'RACE NAME (ES)')):
+                boundary = number
+                self.boundary = number
+                break
+            if child.get('DISTANCE') or child.get('ATTRIBUTE'):
+                self.event_rows.append((number, child))
+        if boundary is None:
+            self.rows.append((self.rows[-1][0] + 1, {}))
+        self.event_indices = {n for n, _ in self.event_rows}
+        self.offsets = [n - index for n, _ in self.rows]
+        self.expected = {n: {h: canonical(r.get(h)) for h in self.headers} for n, r in self.rows}
+        self.names = {}
+        event_id = canonical(row.get('ID'))
+        self.parent_uuid = None
+        self.scope_seed = (wp_url.rstrip('/'), sheet.spreadsheet_id, sheet.id)
+        self.scope = identity_key(*self.scope_seed, event_id)
+        self.owner_prefix = 'rf_import_' + self.scope + '_'
+        self.prefix = self.owner_prefix + uuid.uuid4().hex
+        self.closed = False
+
+    def _metadata(self, identities=False):
+        metadata = retry_sheet(lambda: self.sheet.client.fetch_sheet_metadata(self.sheet.spreadsheet_id))
+        if not identities:
+            return metadata
+        # Метаданные строк не входят в Sheet.developerMetadata в spreadsheets.get.
+        response = retry_sheet(lambda: self.sheet.client.request('post',
+            'https://sheets.googleapis.com/v4/spreadsheets/' + self.sheet.spreadsheet_id + '/developerMetadata:search',
+            json={'dataFilters': [{'developerMetadataLookup': {'metadataKey': 'rf_import_row_uuid_v1'}}]}))
+        items = [item['developerMetadata'] for item in response.json().get('matchedDeveloperMetadata', [])]
+        for sheet in metadata['sheets']:
+            sid = sheet['properties']['sheetId']
+            sheet['developerMetadata'] = [item for item in items if item.get('location', {}).get('dimensionRange', {}).get('sheetId') == sid]
+        return metadata
+
+    def _batch(self, requests):
+        return self.sheet.client.batch_update(self.sheet.spreadsheet_id, {'requests': requests})
+
+    def begin(self):
+        # Блокируем повтор этого события в другом процессе того же рабочего каталога.
+        directory = os.path.dirname(os.getenv('LOG_FILE', '/tmp/rf-import.log')) or '/tmp'
+        if not self.expected[self.index].get('ID'):
+            bootstrap = identity_key(*self.scope_seed, 'anonymous-row-bootstrap')
+            self.bootstrap_lock = open(os.path.join(directory, 'rf-import-' + bootstrap + '.lock'), 'a')
+            fcntl.flock(self.bootstrap_lock, fcntl.LOCK_EX)
+            metadata = self._metadata(identities=True)
+            own = next(s for s in metadata['sheets'] if s['properties']['sheetId'] == self.sheet.id)
+            ids = [m['metadataValue'] for m in own.get('developerMetadata', [])
+                   if m.get('metadataKey') == 'rf_import_row_uuid_v1' and m.get('location', {}).get('dimensionRange', {}).get('startIndex') == self.index - 1]
+            if len(ids) > 1:
+                raise ValueError('Multiple import row identities exist')
+            self.parent_uuid = ids[0] if ids else uuid.uuid4().hex
+            self.scope = identity_key(*self.scope_seed, self.parent_uuid)
+            self.owner_prefix = 'rf_import_' + self.scope + '_'
+            self.prefix = self.owner_prefix + uuid.uuid4().hex
+        self.lock = open(os.path.join(directory, 'rf-import-' + self.scope + '.lock'), 'a')
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError('The event is already being imported') from error
+        metadata = self._metadata(identities=True)
+        orphans = [r['namedRangeId'] for r in metadata.get('namedRanges', []) if r['name'].startswith(self.owner_prefix)]
+        if orphans:
+            self._batch([{'deleteNamedRange': {'namedRangeId': identifier}} for identifier in orphans])
+        sheet = next(s for s in metadata['sheets'] if s['properties']['sheetId'] == self.sheet.id)
+        row_keys = {}
+        for item in sheet.get('developerMetadata', []):
+            if item.get('metadataKey') == 'rf_import_row_uuid_v1':
+                location = item.get('location', {}).get('dimensionRange', {})
+                if location.get('dimension') == 'ROWS':
+                    n = location['startIndex'] + 1
+                    if n in row_keys:
+                        raise ValueError('Multiple import row identities exist; administrator review is required')
+                    row_keys[n] = item['metadataValue']
+        event_id = self.expected[self.index].get('ID')
+        if event_id:
+            ids = retry_sheet(lambda: self.sheet.col_values(self.headers.index('ID') + 1))
+            if sum(canonical(value) == event_id for value in ids[1:]) != 1:
+                raise ValueError('The event ID is duplicated in the spreadsheet')
+        requests = []
+        needed = self.rows[-1][0] - getattr(self.sheet, 'row_count', self.rows[-1][0])
+        if needed > 0:
+            requests.append({'appendDimension': {'sheetId': self.sheet.id, 'dimension': 'ROWS', 'length': needed}})
+        for n, row in self.rows:
+            key = row_keys.get(n) or (self.parent_uuid if n == self.index and self.parent_uuid else uuid.uuid4().hex)
+            if n in self.event_indices and n not in row_keys:
+                requests.append({'createDeveloperMetadata': {'developerMetadata': {
+                    'metadataKey': 'rf_import_row_uuid_v1', 'metadataValue': key, 'visibility': 'DOCUMENT',
+                    'location': {'dimensionRange': {'sheetId': self.sheet.id, 'dimension': 'ROWS', 'startIndex': n - 1, 'endIndex': n}}}}})
+            if n in self.event_indices:
+                row['_RF_ROW_UUID'] = key
+                row['_RF_IMPORT_SCOPE'] = self.scope
+            for col, header in enumerate(self.headers):
+                name = self.prefix + '_' + str(n) + '_' + str(col)
+                self.names[n, header] = name
+                requests.append({'addNamedRange': {'namedRange': {'name': name, 'range': {
+                    'sheetId': self.sheet.id, 'startRowIndex': n - 1, 'endRowIndex': n,
+                    'startColumnIndex': col, 'endColumnIndex': col + 1}}}})
+        # UUID и контрольные диапазоны получают одну позицию атомарно, до первого действия WP.
+        try:
+            self._batch(requests)
+        except Exception:
+            # Потерянный ответ batchUpdate проверяем чтением, не создаём metadata повторно.
+            present = {r['name'] for r in self._metadata().get('namedRanges', [])}
+            if not set(self.names.values()).issubset(present):
+                raise
+        self.check(identities=True)
+        if hasattr(self, 'bootstrap_lock'):
+            self.bootstrap_lock.close()
+        return self
+
+    def check(self, identities=False):
+        metadata = self._metadata(identities=identities)
+        ranges = {x['name']: x['range'] for x in metadata.get('namedRanges', [])}
+        positions = {}
+        for (n, header), name in self.names.items():
+            grid = ranges.get(name)
+            if not grid or grid.get('sheetId') != self.sheet.id or grid['endRowIndex'] - grid['startRowIndex'] != 1 or grid['endColumnIndex'] - grid['startColumnIndex'] != 1:
+                raise ValueError('The spreadsheet structure changed during import; retry this event')
+            positions.setdefault(n, set()).add(grid['startRowIndex'] + 1)
+        if any(len(p) != 1 for p in positions.values()):
+            raise ValueError('Event rows changed during import; retry this event')
+        actual_rows = [next(iter(positions[n])) for n, _ in self.rows]
+        if [n - actual_rows[0] for n in actual_rows] != self.offsets:
+            raise ValueError('Event rows were inserted, removed or sorted during import; retry this event')
+        if identities:
+            sheet_meta = next(s for s in metadata['sheets'] if s['properties']['sheetId'] == self.sheet.id)
+            row_ids = {}
+            for item in sheet_meta.get('developerMetadata', []):
+                location = item.get('location', {}).get('dimensionRange', {})
+                if item.get('metadataKey') == 'rf_import_row_uuid_v1' and location.get('dimension') == 'ROWS':
+                    row_ids.setdefault(location['startIndex'] + 1, []).append(item['metadataValue'])
+            for offset, (n, row) in enumerate(self.rows):
+                if n in self.event_indices and row_ids.get(actual_rows[offset]) != [row['_RF_ROW_UUID']]:
+                    raise ValueError('Spreadsheet row identity changed during import; retry this event')
+        quoted = "'" + self.sheet.title.replace("'", "''") + "'!"
+        result = retry_sheet(lambda: self.sheet.client.values_batch_get(self.sheet.spreadsheet_id,
+            ranges=[quoted + '1:1', quoted + 'A' + str(actual_rows[0]) + ':ZZ' + str(actual_rows[-1])]))
+        batches = result.get('valueRanges', [])
+        if len(batches) != 2 or not batches[0].get('values'):
+            raise ValueError('Spreadsheet checkpoint could not be verified')
+        live_headers = batches[0]['values'][0]
+        values = batches[1].get('values', [])
+        for (n, header), name in self.names.items():
+            col = ranges[name]['startColumnIndex']
+            if col >= len(live_headers) or live_headers[col] != header:
+                raise ValueError('Spreadsheet headers changed during import; retry this event')
+        for offset, (n, _) in enumerate(self.rows):
+            offset = actual_rows[offset] - actual_rows[0]
+            cells = values[offset] if offset < len(values) else []
+            for header in self.headers:
+                if n == getattr(self, 'boundary', None) and header != 'ID':
+                    continue
+                col = live_headers.index(header)
+                value = cells[col] if col < len(cells) else ''
+                if canonical(value) != self.expected[n][header]:
+                    raise ValueError('Spreadsheet data changed during import; retry this event')
+
+    def set_row_uuid(self, n, value):
+        self.check()
+        metadata = self._metadata(identities=True)
+        anchors = {r['name']: r['range'] for r in metadata.get('namedRanges', [])}
+        live_row = anchors[self.names[n, 'ID']]['startRowIndex']
+        sheet = next(s for s in metadata['sheets'] if s['properties']['sheetId'] == self.sheet.id)
+        items = [m for m in sheet.get('developerMetadata', []) if m.get('metadataKey') == 'rf_import_row_uuid_v1' and m.get('location', {}).get('dimensionRange', {}).get('startIndex') == live_row]
+        if len(items) != 1:
+            raise ValueError('Spreadsheet row identity cannot be verified')
+        self._batch([{'updateDeveloperMetadata': {'dataFilters': [{'developerMetadataLookup': {'metadataId': items[0]['metadataId']}}],
+            'developerMetadata': {'metadataValue': value}, 'fields': 'metadataValue'}}])
+        next(row for number, row in self.event_rows if number == n)['_RF_ROW_UUID'] = value
+        self.check(identities=True)
+
+    def write(self, n, updates):
+        self.check()
+        data = [{'range': self.names[n, h], 'values': [[v]]} for h, v in updates.items()]
+        # Имена следуют за переносом колонок и вставкой строк даже после проверки.
+        retry_sheet(lambda: self.sheet.client.values_batch_update(self.sheet.spreadsheet_id, {'valueInputOption': 'RAW', 'data': data}))
+        for h, v in updates.items():
+            self.expected[n][h] = canonical(v)
+        self.check()
+
+    def close(self):
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            metadata = self._metadata()
+            ids = [r['namedRangeId'] for r in metadata.get('namedRanges', []) if r['name'].startswith(self.prefix)]
+            if ids:
+                self._batch([{'deleteNamedRange': {'namedRangeId': i}} for i in ids])
+        finally:
+            if hasattr(self, 'lock'):
+                self.lock.close()
+            if hasattr(self, 'bootstrap_lock'):
+                self.bootstrap_lock.close()
+
+
+@contextmanager
+def event_sheet(index, row, following, headers, wp_url):
+    from _1_google_loader import _get_sheet_with_retry
+    session = EventSheet(_get_sheet_with_retry(), index, row, following, headers, wp_url)
+    token = ACTIVE.set(session)
+    try:
+        session.begin()
+        yield session
+    finally:
+        ACTIVE.reset(token)
+        session.close()
+
+
+def assert_current():
+    session = ACTIVE.get()
+    if session:
+        session.check()

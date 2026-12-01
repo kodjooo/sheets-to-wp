@@ -71,9 +71,14 @@ try:
    data=serialize(soup);fee_names=[k for k,v in data if k.startswith('_event_administration_fee_variation[')]
    if len(fee_names)!=len(before):raise RuntimeError('Administration fee fields missing')
    data=[(k,FEE if k in fee_names else v) for k,v in data]
-   data.extend([('action','woocommerce_save_variations'),('security',nonces['save_variations_nonce']),('product_id',str(pid))])
+   data.extend([('action','woocommerce_save_variations'),('security',nonces['save_variations_nonce']),('product_id',str(pid)),('product-type','variable')])
    saved=session.post(ajax,data=data,timeout=120);saved.raise_for_status()
    if 'class="error' in saved.text or saved.text.strip()=='-1':raise RuntimeError('Variation save rejected '+str(pid)+' '+saved.text[:180])
+   # Разделяем сохранение варианта и родителя: иначе источник потери комиссии неразличим.
+   just_saved=api('GET',f'products/{pid}/variations',lang)
+   for variant in just_saved:
+    fee_meta={x['key']:str(x['value']) for x in variant.get('meta_data',[])}
+    if fee_meta.get('_event_administration_fee')!=FEE:raise RuntimeError('Variation fee not saved by AJAX '+str(variant['id']))
    fresh=session.get(url,timeout=90);fresh.raise_for_status();form=BeautifulSoup(fresh.text,'html.parser').select_one('form#post')
    if form is None:raise RuntimeError('Product edit form missing')
    data=serialize(form);found=any(k=='_event_administration_fee' for k,v in data)

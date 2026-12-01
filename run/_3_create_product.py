@@ -413,14 +413,18 @@ def create_product(data, on_created=None):
 
     # Основной POST-запрос для создания товара
     try:
-        response = requests.post(
-            WC_API_URL + "/wp-json/wc/v3/products",
-            auth=(WC_CONSUMER_KEY, WC_CONSUMER_SECRET),
-            headers=headers,
-            data=json.dumps(product_data)
-        )
-        print("🧾 Ответ от WP при создании товара:", response.status_code, response.text)
-        response.raise_for_status()
+        if data.get('_RF_IMPORT_KEY'):
+            from import_identity import identity_request
+            product_id = identity_request(config, data['_RF_IMPORT_KEY'], active_profile().language, payload=product_data)
+            if not product_id:
+                raise ValueError('WordPress did not return the import product ID')
+            response = None
+        else:
+            response = requests.post(
+                WC_API_URL + "/wp-json/wc/v3/products",
+                auth=(WC_CONSUMER_KEY, WC_CONSUMER_SECRET),
+                headers=headers, data=json.dumps(product_data), timeout=90)
+            response.raise_for_status()
     except requests.exceptions.HTTPError as e:
         print(f"🔥 HTTP ошибка при создании товара: {e}")
         if e.response is not None:
@@ -430,7 +434,7 @@ def create_product(data, on_created=None):
                 print("📄 Ответ сервера (текст):", e.response.text)
         return None  # или обработать ошибку иначе, например, пробросить
     else:
-        product_id = response.json()["id"]
+        product_id = response.json()["id"] if response is not None else int(product_id)
         if on_created:
             on_created(product_id)
         print("📦 Продукт создан:", product_id)
@@ -453,8 +457,8 @@ def create_product(data, on_created=None):
             "event_date_start": data["EVENT START DATE"],
             "event_location_text": location_city,
             "event_ticket_url": data.get("BOOK URL") or data["WEBSITE"],
-            "event_latitude": format_coord(data["LAT"]) if data.get("LAT") else "",
-            "event_longitude": format_coord(data["LON"]) if data.get("LON") else "",
+            "event_latitude": format_coord(data["LAT"]) if data.get("LAT") not in (None, "") else "",
+            "event_longitude": format_coord(data["LON"]) if data.get("LON") not in (None, "") else "",
             "event_short_description": data.get("SUMMARY (PT)", ""),
             "organizer_description": data.get("ORG INFO (PT)", ""),
             "race_benefits": benefits,
@@ -529,8 +533,8 @@ def _build_acf_fields_partial(data):
         "event_date_start": event_start_date,
         "event_location_text": (data.get("LOCATION (CITY)") or "").strip(),
         "event_ticket_url": data.get("BOOK URL") or data.get("WEBSITE", ""),
-        "event_latitude": format_coord(data["LAT"]) if data.get("LAT") else "",
-        "event_longitude": format_coord(data["LON"]) if data.get("LON") else "",
+        "event_latitude": format_coord(data["LAT"]) if data.get("LAT") not in (None, "") else "",
+        "event_longitude": format_coord(data["LON"]) if data.get("LON") not in (None, "") else "",
         "event_short_description": data.get("SUMMARY (PT)", ""),
         "organizer_description": data.get("ORG INFO (PT)", ""),
         "race_benefits": benefits,
@@ -542,7 +546,10 @@ def _build_acf_fields_partial(data):
     }
 
     # При обновлении передаём только непустые поля, чтобы не затирать данные в WP.
-    return {k: v for k, v in fields.items() if v not in ("", None, [])}
+    result = {k: v for k, v in fields.items() if v not in ("", None, [])}
+    if data.get('_RF_CLEAR_COORDINATES'):
+        result.update(event_latitude='', event_longitude='')
+    return result
 
 
 def _product_exists(product_id) -> bool:

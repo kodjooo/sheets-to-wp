@@ -37,12 +37,15 @@ def test_portuguese_event_in_spanish_stays_portuguese():
 
 @pytest.fixture
 def workflow(monkeypatch):
+    from contextlib import nullcontext
+    import sheet_event
+    monkeypatch.setattr(sheet_event, 'event_sheet', lambda *a, **k: nullcontext())
     monkeypatch.setattr(tri, 'preflight_dictionary', lambda *args: None)
     native_result={'summary':'English summary','org_info':'English info','benefits':'Water','faq':'Q: Time?\nA: Morning.',
         'summary_pt':'Native summary','org_info_pt':'Native info','benefits_pt':'Agua','faq_pt':'Q: Time?\nA: Morning.',
         'title':'English race','title_pt':'Corrida','title_es':'Carrera',
         'summary_es':'Resumen español','org_info_es':'Información española','benefits_es':'Agua','faq_es':'Q: Time?\nA: Morning.',
-        'cancellation_es':'Condiciones','cancellation':'Terms EN','cancellation_pt':'Terms native','organizer_name':'Organizer','organizer_email':'contact@example.test'}
+        'cancellation_source':'Confirmed cancellation terms','cancellation_es':'Condiciones','cancellation':'Terms EN','cancellation_pt':'Terms native','organizer_name':'Organizer','organizer_email':'contact@example.test'}
     row={'ID':'TEST-TRI','STATUS':'Revised (complete)','COUNTRY':'Portugal','RACE NAME (PT)':'Corrida',
          'RACE NAME (ES)':'Carrera','CATEGORY':'Running','LOCATION':'38.72, -9.14','LOCATION (CITY)':'Lisboa',
          'WEBSITE':'https://example.test/race','REGULATIONS':'','EVENT START DATE':'20/06/2027',
@@ -473,10 +476,30 @@ def test_first_reply_retry_limit_keeps_language_guard(workflow,monkeypatch):
 
 
 def test_missing_policy_placeholder_completes_without_requiring_policy_translation(workflow):
-    result=dict(m.call_openai_assistant.return_value,cancellation='No cancellation or refund policy is specified in the available information.',cancellation_pt='',cancellation_es='')
+    result=dict(m.call_openai_assistant.return_value,cancellation_source=None,cancellation='No cancellation or refund policy is specified in the available information.',cancellation_pt='',cancellation_es='')
     m.call_openai_assistant.return_value=result
     m.call_second_openai_assistant.return_value=dict(result,cancellation='')
     workflow.run()
     assert workflow.row['STATUS']=='Published'
     assert m.call_openai_assistant.call_count==1
     assert all(m.call_second_openai_assistant.call_args.args[0]['cancellation'+s]=='' for s in ('','_pt','_es'))
+
+
+def test_geocoder_outage_keeps_draft_creation_optional(workflow,monkeypatch):
+    monkeypatch.setattr(m,'get_coordinates_with_city_fallback',Mock(return_value=(None,None)))
+    workflow.run()
+    assert workflow.row['STATUS']=='Published'
+    assert 'no map coordinates' in workflow.row['NOTE']
+    assert len(workflow.created)==1
+    assert all(p['_RF_CLEAR_COORDINATES'] for p in workflow.payloads)
+
+
+def test_policy_repair_keeps_generated_content(workflow,monkeypatch):
+    w=workflow;good=dict(m.call_openai_assistant.return_value);broken=dict(good,cancellation_es='')
+    repair={k:good[k] for k in ('cancellation_source','cancellation','cancellation_pt','cancellation_es')}
+    m.call_openai_assistant.side_effect=[broken,repair]
+    m.call_second_openai_assistant.side_effect=lambda result,**kwargs:dict(result)
+    w.run()
+    assert m.call_openai_assistant.call_count==2
+    assert m.call_openai_assistant.call_args_list[1].kwargs['repair_policy'] is True
+    assert w.row['SUMMARY (ES)']==good['summary_es']

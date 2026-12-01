@@ -104,7 +104,7 @@ class VariationSyncTests(unittest.TestCase):
         self.assertIn(("DELETE", "products/100/variations/22", {"force": True}), calls)
 
     @patch("_6_create_variations._wcapi_request_with_retry")
-    def test_sync_variations_ignores_mismatched_existing_id_and_matches_by_payload(self, mock_wcapi):
+    def test_sync_variations_keeps_explicit_ids_when_attributes_change(self, mock_wcapi):
         class DummyResponse:
             def __init__(self, payload):
                 self._payload = payload
@@ -124,7 +124,7 @@ class VariationSyncTests(unittest.TestCase):
             if method == "GET" and endpoint == "products/100":
                 return DummyResponse({"attributes": [{"id": 9, "name": "Distance"}]})
             if method == "GET" and endpoint == "products/100/variations?per_page=100&page=1":
-                # Вариации уже есть, но в таблице ID перепутаны между строками.
+                # Изменение полей не должно менять ID или переносить комиссию.
                 return DummyResponse(
                     [
                         {"id": 11, "regular_price": "10", "attributes": [{"id": 9, "option": "5 km"}]},
@@ -135,7 +135,9 @@ class VariationSyncTests(unittest.TestCase):
                 return DummyResponse([])
             if method == "DELETE":
                 return DummyResponse({})
-            if method in {"PUT", "POST"}:
+            if method == 'PUT':
+                return DummyResponse({'id':int(endpoint.rsplit('/',1)[1])})
+            if method == 'POST':
                 self.fail(f"Unexpected mutation call {method} {endpoint} {payload}")
             raise AssertionError(f"Unexpected call: {method} {endpoint}")
 
@@ -146,20 +148,21 @@ class VariationSyncTests(unittest.TestCase):
             [
                 {
                     "row_index": 2,
-                    "existing_variation_id": "22",  # неверный ID для этой строки
+                    "existing_variation_id": "22",
                     "regular_price": "10",
                     "attributes": [{"name": "Distance", "option": "5 km"}],
                 },
                 {
                     "row_index": 3,
-                    "existing_variation_id": "11",  # неверный ID для этой строки
+                    "existing_variation_id": "11",
                     "regular_price": "20",
                     "attributes": [{"name": "Distance", "option": "10 km"}],
                 },
             ],
         )
 
-        self.assertEqual(mapping, {2: 11, 3: 22})
+        self.assertEqual(mapping, {2: 22, 3: 11})
+        self.assertFalse(any(c[0] == 'DELETE' for c in calls))
 
     @patch("_6_create_variations._wcapi_request_with_retry")
     def test_sync_variations_attribute_name_is_case_insensitive(self, mock_wcapi):

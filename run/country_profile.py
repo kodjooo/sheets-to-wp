@@ -118,14 +118,16 @@ def normalize_native_headings(payload):
 
 
 def primary_metadata(row):
+    extra = ([{'key': '_rf_import_location_key', 'value': row['_RF_IMPORT_LOCATION_KEY']}]
+             if '_RF_IMPORT_LOCATION_KEY' in row else [])
     if active_profile().code == 'pt':
         value = row.get('RF_MUNICIPALITY_NAME')
-        return [{'key': '_rf_location_municipality_name', 'value': value}] if value else []
+        return ([{'key': '_rf_location_municipality_name', 'value': value}] if value else []) + extra
     from rf_spain_location import resolve_spanish_location
     municipality, province = resolve_spanish_location(row)
     return [{'key': '_rf_location_country', 'value': 'es'},
             {'key': '_rf_location_municipality_name', 'value': municipality},
-            {'key': '_rf_location_province_name', 'value': province}]
+            {'key': '_rf_location_province_name', 'value': province}] + extra
 
 
 def validate_spanish_row(row, headers, wp_url, require_enabled=True, require_title=True):

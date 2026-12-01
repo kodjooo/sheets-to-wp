@@ -209,6 +209,10 @@ def update_status_to_published(row_index, headers):
     update_cell(row_index, "STATUS", "Published", headers)
 
 def batch_update_cells(row_index, updates: dict, headers):
+    from sheet_event import ACTIVE
+    session = ACTIVE.get()
+    if session:
+        return session.write(row_index, updates)
     # Поля одной строки записываются одним запросом, включая контрольные ID.
     missing = [key for key in updates if key not in headers]
     if missing:

@@ -418,7 +418,9 @@ def run_automation(event_id=None):
                 token = activate_profile(profile)
                 from trilingual_import import language_scheme, process_trilingual
                 if language_scheme(row) == 'PT_ES_EN':
-                    process_trilingual(sys.modules[__name__], row_index, row, rows[i + 1:], headers)
+                    from sheet_event import event_sheet
+                    with event_sheet(row_index, row, rows[i + 1:], headers, config['wp_url']):
+                        process_trilingual(sys.modules[__name__], row_index, row, rows[i + 1:], headers)
                     completed_ids.append(attempted_ids[-1])
                     continue
                 if profile == ES:

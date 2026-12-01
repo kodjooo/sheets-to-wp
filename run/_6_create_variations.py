@@ -208,6 +208,24 @@ def sync_variations_by_ids(product_id, variation_entries, lang: str | None = Non
 
     row_to_variation_id = {}
     kept_ids = set()
+    # ID определяет личность варианта; цена и атрибуты могут законно измениться.
+    explicit_ids = []
+    for entry in variation_entries:
+        value = _norm_text(entry.get('existing_variation_id'))
+        if not value:
+            continue
+        if not value.isdigit() or int(value) <= 0:
+            raise ValueError('Invalid WP variation ID at row ' + str(entry.get('row_index')))
+        vid = int(value)
+        if vid not in existing_by_id:
+            raise ValueError(f'Saved variation ID {vid} does not belong to product {product_id} or cannot be verified')
+        item = existing_by_id[vid]
+        if (lang and item.get('lang') and item['lang'] != lang) or (item.get('parent_id') and int(item['parent_id']) != int(product_id)):
+            raise ValueError(f'Saved variation ID {vid} belongs to another product or language')
+        explicit_ids.append(vid)
+    if len(explicit_ids) != len(set(explicit_ids)):
+        raise ValueError('The same WP variation ID is assigned to multiple spreadsheet rows')
+    reserved_ids = set(explicit_ids)
 
     for entry in variation_entries:
         row_index = entry.get("row_index")
@@ -215,44 +233,50 @@ def sync_variations_by_ids(product_id, variation_entries, lang: str | None = Non
         desired_norm = _normalize_payload(payload)
         desired_key = (desired_norm["regular_price"], tuple(desired_norm["attributes"]))
         existing_id = _as_int(entry.get("existing_variation_id"))
+        if existing_id and entry.get('_RF_IMPORT_SCOPE'):
+            saved_uuid = next((v.get('value') for v in existing_by_id[existing_id].get('meta_data', [])
+                               if v.get('key') == '_rf_import_row_uuid_v1'), None)
+            if saved_uuid:
+                entry['_RF_ROW_UUID'] = saved_uuid
+            from import_identity import identity_key, identity_request
+            key = identity_key(entry['_RF_IMPORT_SCOPE'], 'variation', entry['_RF_ROW_UUID'], lang, int(product_id))
+            bound = identity_request(config, key, lang, kind='variation', parent_id=product_id,
+                existing_id=existing_id, row_uuid=entry['_RF_ROW_UUID'])
+            if int(bound or 0) != existing_id:
+                raise ValueError('Saved variation identity was not confirmed')
 
-        # Сначала пытаемся использовать ID из таблицы, но только если он реально соответствует текущей записи.
-        if existing_id and existing_id in existing_by_id and existing_id not in kept_ids:
+        if existing_id:
             current_norm = _normalize_existing_variation(existing_by_id[existing_id])
-            if current_norm == desired_norm:
-                final_id = existing_id
-            else:
-                # Если ID в таблице не соответствует записи, пытаемся найти корректную существующую вариацию по содержимому.
-                matched_ids = [vid for vid in existing_norm_to_ids.get(desired_key, []) if vid not in kept_ids]
-                if len(matched_ids) == 1:
-                    final_id = matched_ids[0]
-                    logging.warning(
-                        "⚠️ existing_variation_id=%s не соответствует данным строки; использован variation=%s по ключу.",
-                        existing_id,
-                        final_id
-                    )
-                else:
-                    endpoint = f"products/{product_id}/variations/{existing_id}"
-                    if lang:
-                        endpoint += f"?lang={lang}"
-                    response = _wcapi_request_with_retry("PUT", endpoint, payload)
-                    response.raise_for_status()
-                    logging.info("♻️ Вариация обновлена: product=%s variation=%s", product_id, existing_id)
-                    final_id = existing_id
+            if current_norm != desired_norm:
+                endpoint = f"products/{product_id}/variations/{existing_id}"
+                if lang:
+                    endpoint += f"?lang={lang}"
+                response = _wcapi_request_with_retry("PUT", endpoint, payload)
+                response.raise_for_status()
+                logging.info("♻️ Вариация обновлена: product=%s variation=%s", product_id, existing_id)
+            final_id = existing_id
         else:
             # Для пустого/битого ID из таблицы сначала пробуем найти вариацию по фактическим данным.
-            matched_ids = [vid for vid in existing_norm_to_ids.get(desired_key, []) if vid not in kept_ids]
-            if len(matched_ids) == 1:
+            matched_ids = [vid for vid in existing_norm_to_ids.get(desired_key, []) if vid not in kept_ids and vid not in reserved_ids]
+            if len(matched_ids) == 1 and not entry.get('_RF_ROW_UUID'):
                 final_id = matched_ids[0]
                 logging.info("🔁 Найдена существующая вариация по ключу: product=%s variation=%s", product_id, final_id)
             else:
                 endpoint = f"products/{product_id}/variations"
                 if lang:
                     endpoint += f"?lang={lang}"
-                response = _wcapi_request_with_retry("POST", endpoint, payload)
-                response.raise_for_status()
-                body = response.json() or {}
-                created_id = body.get("id")
+                if entry.get('_RF_IMPORT_SCOPE') and entry.get('_RF_ROW_UUID'):
+                    from import_identity import identity_key, identity_request
+                    key = identity_key(entry['_RF_IMPORT_SCOPE'], 'variation', entry['_RF_ROW_UUID'], lang, int(product_id))
+                    created_id = identity_request(config, key, lang, kind='variation', parent_id=product_id,
+                        payload=payload, row_uuid=entry['_RF_ROW_UUID'])
+                    updated = _wcapi_request_with_retry('PUT', f'products/{product_id}/variations/{created_id}?lang={lang}', payload)
+                    updated.raise_for_status()
+                else:
+                    response = _wcapi_request_with_retry("POST", endpoint, payload)
+                    response.raise_for_status()
+                    body = response.json() or {}
+                    created_id = body.get("id")
                 if not created_id:
                     raise RuntimeError(f"Не удалось получить ID созданной вариации (product_id={product_id})")
                 final_id = int(created_id)
@@ -281,6 +305,8 @@ def sync_variations_by_ids(product_id, variation_entries, lang: str | None = Non
             row_to_variation_id[row_index] = final_id
         kept_ids.add(final_id)
 
+    from sheet_event import assert_current
+    assert_current()
     stale_ids = sorted(set(existing_by_id.keys()) - kept_ids)
     for variation_id in stale_ids:
         endpoint = f"products/{product_id}/variations/{variation_id}"

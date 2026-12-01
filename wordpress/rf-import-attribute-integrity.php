@@ -1,5 +1,6 @@
 <?php
 if ( ! defined( 'ABSPATH' ) ) { exit; }
+require_once __DIR__.'/rf-import-transaction.php';
 // Язык проверяется по исходным строкам БД: WCML может переводить значения при чтении.
 function rf_import_raw_term( $taxonomy, $field, $value ) {
     global $wpdb;
@@ -80,48 +81,125 @@ function rf_import_label_matches_language( $name, $language, $english = null ) {
     return $english !== null ? rf_import_label_matches_language($name,$language) : true;
 }
 
-// WPML не должен создавать одноимённый перевод вместо уже существующего.
-function rf_import_preserve_term_groups_on_save($post_id,$terms,$tt_ids,$taxonomy,$append,$old_tt_ids) {
-    $callback=array('WPML_Terms_Translations','set_object_terms_action');
-    $mapping_key=(int)$post_id.'|'.$taxonomy;
-    if(!empty($GLOBALS['rf_term_save_mapping'][$mapping_key]))return;
-    if(!str_starts_with($taxonomy,'pa_') || get_post_type($post_id)!=='product'){
-        return call_user_func_array($callback,func_get_args());
-    }
-    $lang=apply_filters('wpml_element_language_code',null,array('element_id'=>(int)$post_id,'element_type'=>'post_product'));
-    if(!$lang)return call_user_func_array($callback,func_get_args());
-    global $wpdb;$mapped=array();$changed=false;
-    if($append){$tt_ids=$wpdb->get_col($wpdb->prepare("SELECT r.term_taxonomy_id FROM {$wpdb->term_relationships} r JOIN {$wpdb->term_taxonomy} tt USING(term_taxonomy_id) WHERE r.object_id=%d AND tt.taxonomy=%s",(int)$post_id,$taxonomy));}
-    foreach($tt_ids as $ttid){
-        $source=$wpdb->get_row($wpdb->prepare("SELECT tt.term_id,i.language_code AS lang,i.trid FROM {$wpdb->term_taxonomy} tt LEFT JOIN {$wpdb->prefix}icl_translations i ON i.element_id=tt.term_taxonomy_id AND i.element_type=CONCAT('tax_',tt.taxonomy) WHERE tt.term_taxonomy_id=%d AND tt.taxonomy=%s",(int)$ttid,$taxonomy),ARRAY_A);
-        if(!$source || !$source['trid']){
-            rf_term_audit_write('term_save_unresolved',array('product_id'=>(int)$post_id,'taxonomy'=>$taxonomy,'ttid'=>(int)$ttid));return;
+// Снимок берётся до первого INSERT/DELETE, до фильтров старых ID со стороны WPML.
+function rf_import_raw_relationships($post_id,$taxonomy,$lock=false) {
+    global $wpdb;
+    return $wpdb->get_results($wpdb->prepare("SELECT r.term_taxonomy_id,r.term_order FROM {$wpdb->term_relationships} r JOIN {$wpdb->term_taxonomy} tt USING(term_taxonomy_id) WHERE r.object_id=%d AND tt.taxonomy=%s ORDER BY r.term_taxonomy_id".($lock?' FOR UPDATE':''),(int)$post_id,$taxonomy),ARRAY_A);
+}
+function rf_import_capture_relationships($post_id,$unused,$taxonomy) {
+    $key=(int)$post_id.'|'.$taxonomy;
+    if(!str_starts_with($taxonomy,'pa_')||get_post_type($post_id)!=='product'||!empty($GLOBALS['rf_term_save_mapping'][$key])||isset($GLOBALS['rf_term_before'][$key]))return;
+    foreach(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS,30) as $frame){
+        if(($frame['function']??'')==='wp_set_object_terms'){
+            $GLOBALS['rf_term_transactions'][$key]=rf_import_transaction_begin();
+            $GLOBALS['rf_term_before'][$key]=rf_import_raw_relationships($post_id,$taxonomy,true);return;
         }
-        if($source['lang']===$lang){$mapped[]=(int)$source['term_id'];continue;}
-        $ids=$wpdb->get_col($wpdb->prepare("SELECT tt.term_id FROM {$wpdb->term_taxonomy} tt JOIN {$wpdb->prefix}icl_translations i ON i.element_id=tt.term_taxonomy_id AND i.element_type=CONCAT('tax_',tt.taxonomy) WHERE tt.taxonomy=%s AND i.trid=%d AND i.language_code=%s",$taxonomy,(int)$source['trid'],$lang));
-        if(count($ids)!==1){rf_term_audit_write('term_save_unresolved',array('product_id'=>(int)$post_id,'taxonomy'=>$taxonomy,'trid'=>(int)$source['trid'],'language'=>$lang));return;}
-        $mapped[]=(int)$ids[0];$changed=true;
     }
-    if(!$changed)return call_user_func_array($callback,func_get_args());
-    // Повторный штатный вызов уже с терминами языка карточки: рекурсия завершается.
-    $previous=apply_filters('wpml_current_language',null);
+}
+add_action('add_term_relationship','rf_import_capture_relationships',0,3);
+add_action('delete_term_relationships','rf_import_capture_relationships',0,3);
+function rf_import_replace_relationships($post_id,$taxonomy,$records) {
+    global $wpdb;
+    $before=rf_import_raw_relationships($post_id,$taxonomy);
+    $transaction=rf_import_transaction_begin();
     try{
-        do_action('wpml_switch_language',$lang);
-        $GLOBALS['rf_term_save_mapping'][$mapping_key]=true;
-        $saved=wp_set_object_terms((int)$post_id,array_values(array_unique($mapped)),$taxonomy,true);
-        if(!is_wp_error($saved)){
-            // wp_remove_object_terms повторно переводит ID и может удалить нужный перевод.
-            // Удаляем только лишние сырые связи текущей карточки, не меняя общий словарь.
-            $keep=implode(',',array_map('intval',$mapped));
-            $wpdb->query($wpdb->prepare("DELETE r FROM {$wpdb->term_relationships} r JOIN {$wpdb->term_taxonomy} tt USING(term_taxonomy_id) WHERE r.object_id=%d AND tt.taxonomy=%s AND tt.term_id NOT IN ($keep)",(int)$post_id,$taxonomy));
-            wp_cache_delete((int)$post_id,$taxonomy.'_relationships');
-            wp_update_term_count(array_merge(array_map('intval',$tt_ids),array_map('intval',$saved)),$taxonomy);
+        $ids=array_map('intval',array_column($records,'term_taxonomy_id'));
+        $extra=$ids?' AND r.term_taxonomy_id NOT IN ('.implode(',',$ids).')':'';
+        if($wpdb->query($wpdb->prepare("DELETE r FROM {$wpdb->term_relationships} r JOIN {$wpdb->term_taxonomy} tt USING(term_taxonomy_id) WHERE r.object_id=%d AND tt.taxonomy=%s".$extra,(int)$post_id,$taxonomy))===false)throw new RuntimeException('Could not remove invalid attribute relationships');
+        foreach($records as $record){
+            if($wpdb->query($wpdb->prepare("INSERT INTO {$wpdb->term_relationships} (object_id,term_taxonomy_id,term_order) VALUES (%d,%d,%d) ON DUPLICATE KEY UPDATE term_order=VALUES(term_order)",(int)$post_id,(int)$record['term_taxonomy_id'],(int)$record['term_order']))===false)throw new RuntimeException('Could not restore attribute relationships');
         }
-    }finally{unset($GLOBALS['rf_term_save_mapping'][$mapping_key]);do_action('wpml_switch_language',$previous);}
-    rf_term_audit_write('term_save_mapped_existing',array('product_id'=>(int)$post_id,'taxonomy'=>$taxonomy,'language'=>$lang,'before_ttids'=>array_map('intval',$tt_ids),'after_term_ids'=>$mapped,'success'=>!is_wp_error($saved)));
+        $normalize=static function($rows){$out=[];foreach($rows as $r)$out[(int)$r['term_taxonomy_id']]=(int)$r['term_order'];ksort($out);return $out;};
+        if($normalize(rf_import_raw_relationships($post_id,$taxonomy))!==$normalize($records))throw new RuntimeException('Stored attribute relationships did not match the requested state');
+        rf_import_transaction_end($transaction,true);
+    }catch(Throwable $error){rf_import_transaction_end($transaction,false);throw $error;}
+    wp_cache_delete((int)$post_id,$taxonomy.'_relationships');
+    wp_update_term_count(array_unique(array_merge(array_map('intval',array_column($before,'term_taxonomy_id')),$ids)),$taxonomy);
+}
+function rf_import_reject_term_save($post_id,$taxonomy,$snapshot,$reason) {
+    rf_term_audit_write('term_save_unresolved',['product_id'=>(int)$post_id,'taxonomy'=>$taxonomy,'reason'=>$reason]);
+    $message='Attribute translation is unavailable. The previous attribute links were restored; please ask an administrator to review the dictionary.';
+    // WooCommerce перехватывает это исключение и показывает ошибку admin/AJAX/REST.
+    if(class_exists('WC_Data_Exception'))throw new WC_Data_Exception('rf_term_save_rejected',$message,409);
+    throw new RuntimeException($message);
+}
+// Не создаём одноимённый перевод вместо уже существующего значения.
+function rf_import_preserve_term_groups_on_save($post_id,$terms,$tt_ids,$taxonomy,$append,$old_tt_ids) {
+    $callback=['WPML_Terms_Translations','set_object_terms_action'];
+    $key=(int)$post_id.'|'.$taxonomy;
+    if(!empty($GLOBALS['rf_term_save_mapping'][$key]))return;
+    if(!str_starts_with($taxonomy,'pa_')||get_post_type($post_id)!=='product')return call_user_func_array($callback,func_get_args());
+    global $wpdb;
+    $transaction=$GLOBALS['rf_term_transactions'][$key]??rf_import_transaction_begin();
+    $snapshot=$GLOBALS['rf_term_before'][$key]??rf_import_raw_relationships($post_id,$taxonomy,true);
+    $previous=apply_filters('wpml_current_language',null);
+    $GLOBALS['rf_term_save_mapping'][$key]=true;
+    try{
+        $lang=apply_filters('wpml_element_language_code',null,['element_id'=>(int)$post_id,'element_type'=>'post_product']);
+        if(!$lang)rf_import_reject_term_save($post_id,$taxonomy,$snapshot,'missing_product_language');
+        $current=rf_import_raw_relationships($post_id,$taxonomy);
+        $mapped=[];$changed=false;
+        foreach($current as $relation){
+            $ttid=(int)$relation['term_taxonomy_id'];
+            $source=$wpdb->get_row($wpdb->prepare("SELECT tt.term_id,i.language_code AS lang,i.trid FROM {$wpdb->term_taxonomy} tt LEFT JOIN {$wpdb->prefix}icl_translations i ON i.element_id=tt.term_taxonomy_id AND i.element_type=CONCAT('tax_',tt.taxonomy) WHERE tt.term_taxonomy_id=%d AND tt.taxonomy=%s",$ttid,$taxonomy),ARRAY_A);
+            if(!$source||!$source['trid'])rf_import_reject_term_save($post_id,$taxonomy,$snapshot,'missing_term_language');
+            if($source['lang']===$lang){$mapped[$ttid]=$relation;continue;}
+            $ids=$wpdb->get_col($wpdb->prepare("SELECT tt.term_taxonomy_id FROM {$wpdb->term_taxonomy} tt JOIN {$wpdb->prefix}icl_translations i ON i.element_id=tt.term_taxonomy_id AND i.element_type=CONCAT('tax_',tt.taxonomy) WHERE tt.taxonomy=%s AND i.trid=%d AND i.language_code=%s",$taxonomy,(int)$source['trid'],$lang));
+            if(count($ids)!==1)rf_import_reject_term_save($post_id,$taxonomy,$snapshot,'missing_or_ambiguous_translation');
+            $target=(int)$ids[0];$mapped[$target]=['term_taxonomy_id'=>$target,'term_order'=>(int)$relation['term_order']];$changed=true;
+        }
+        if(!$changed){
+            $result=call_user_func_array($callback,func_get_args());
+            rf_import_transaction_end($transaction,true);$transaction=null;return $result;
+        }
+        // Точные сырые связи исключают повторный перевод ID фильтрами wp_remove_object_terms.
+        rf_import_replace_relationships($post_id,$taxonomy,array_values($mapped));
+        rf_term_audit_write('term_save_mapped_existing',['product_id'=>(int)$post_id,'taxonomy'=>$taxonomy,'language'=>$lang,'before_ttids'=>array_map('intval',array_column($current,'term_taxonomy_id')),'after_ttids'=>array_keys($mapped),'success'=>true]);
+        rf_import_transaction_end($transaction,true);$transaction=null;
+    }catch(Throwable $error){
+        if($transaction){
+            try{rf_import_transaction_end($transaction,false);}catch(Throwable $rollback_error){error_log('RaceFinder: attribute rollback requires raw snapshot recovery');}
+            $transaction=null;
+        }
+        // Если сторонний код успел завершить транзакцию, восстанавливаем из сырого снимка.
+        if(rf_import_raw_relationships($post_id,$taxonomy)!=$snapshot)rf_import_replace_relationships($post_id,$taxonomy,$snapshot);
+        wp_cache_delete((int)$post_id,$taxonomy.'_relationships');
+        rf_term_audit_write('term_save_rejected_restored',['product_id'=>(int)$post_id,'taxonomy'=>$taxonomy,'restored_ttids'=>array_map('intval',array_column($snapshot,'term_taxonomy_id'))]);
+        throw $error;
+    }finally{unset($GLOBALS['rf_term_before'][$key],$GLOBALS['rf_term_transactions'][$key],$GLOBALS['rf_term_save_mapping'][$key]);do_action('wpml_switch_language',$previous);}
 }
 add_action('wp_loaded',function(){
-    $callback=array('WPML_Terms_Translations','set_object_terms_action');
-    $priority=has_action('set_object_terms',$callback);
+    $callback=['WPML_Terms_Translations','set_object_terms_action'];$priority=has_action('set_object_terms',$callback);
     if($priority!==false){remove_action('set_object_terms',$callback,$priority);add_action('set_object_terms','rf_import_preserve_term_groups_on_save',$priority,6);}
 },100);
+add_action('shutdown',function(){
+    foreach(array_reverse($GLOBALS['rf_term_transactions']??[],true) as $key=>$transaction){
+        try{rf_import_transaction_end($transaction,false);}catch(Throwable $error){error_log('RaceFinder: unfinished attribute transaction could not be rolled back');}
+    }
+    unset($GLOBALS['rf_term_transactions'],$GLOBALS['rf_term_before']);
+},0);
+
+// WP_Error из wp_set_object_terms может обойти завершающий action: не отдаём ложный успех.
+function rf_import_abort_unfinished_terms() {
+    $pending=array_diff_key($GLOBALS['rf_term_transactions']??[],$GLOBALS['rf_term_save_mapping']??[]);
+    if(!$pending)return;
+    foreach(array_reverse($pending,true) as $key=>$transaction){
+        try{rf_import_transaction_end($transaction,false);}catch(Throwable $rollback_error){error_log('RaceFinder: unfinished attribute save requires raw snapshot recovery');}
+        [$id,$taxonomy]=explode('|',$key,2);
+        $before=$GLOBALS['rf_term_before'][$key]??[];
+        if(rf_import_raw_relationships((int)$id,$taxonomy)!=$before)rf_import_replace_relationships((int)$id,$taxonomy,$before);
+        wp_cache_delete((int)$id,$taxonomy.'_relationships');
+        unset($GLOBALS['rf_term_transactions'][$key],$GLOBALS['rf_term_before'][$key]);
+    }
+    rf_import_reject_term_save(0,'',[],'unfinished_core_term_save');
+}
+add_action('woocommerce_after_product_object_save','rf_import_abort_unfinished_terms',PHP_INT_MAX);
+add_action('woocommerce_process_product_meta','rf_import_abort_unfinished_terms',PHP_INT_MAX);
+add_filter('rest_request_after_callbacks',function($response){
+    try{rf_import_abort_unfinished_terms();}catch(Throwable $error){return new WP_Error('rf_term_save_rejected',$error->getMessage(),['status'=>409]);}
+    return $response;
+},PHP_INT_MAX);
+add_filter('wp_redirect',function($location){
+    try{rf_import_abort_unfinished_terms();}catch(Throwable $error){wp_die(esc_html($error->getMessage()),'Attribute save failed',['response'=>409]);}
+    return $location;
+},PHP_INT_MAX);

@@ -284,3 +284,10 @@ español; conserva los hechos y las instrucciones de los campos EN/PT.
 La etiqueta «Bolsa del corredor» es exclusiva de pruebas de carrera a pie. No la
 uses para triatlones ni IRONMAN: el nombre del beneficio en ese caso es
 «Kit del participante», aunque la prueba tenga un segmento de carrera a pie.
+
+
+Общий факт политики отмены для PT_ES_EN:
+Список JSON-полей дополнен одним внутренним полем cancellation_source. Это исходная цитата подтверждённой политики отмены/возврата на языке источника, либо null, когда такой политики в источниках нет.
+Не записывай в cancellation_source фразы об отсутствии информации. Отсутствие сведений — это null, а не текст.
+Если cancellation_source=null, cancellation, cancellation_pt и cancellation_es должны быть строго пустыми строками. Стандартную фразу добавляет код.
+Если подтверждённая цитата есть, передай её смысл одинаково на EN, PT и ES, без добавления условий.

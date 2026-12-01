@@ -7,7 +7,7 @@ from country_profile import PT, ES, activate_profile, reset_profile
 
 
 def sample():
-    result = {}
+    result = {'cancellation_source':None}
     for suffix in ('','_pt','_es'):
         for key,value in {'title':'Race','summary':'Summary','org_info':'Info','benefits':['Water'],'faq':'Q: Where?\nA: Here.','cancellation':''}.items():
             result[key+suffix] = value
@@ -22,7 +22,7 @@ def test_observed_no_policy_placeholder_is_empty_and_does_not_mutate_input():
 
 
 def test_real_policy_is_not_dropped_as_absent_placeholder():
-    payload=sample();payload['cancellation']='No refunds are available after registration.'
+    payload=sample();payload['cancellation_source']='No refunds are available after registration.';payload['cancellation']='No refunds are available after registration.'
     with pytest.raises(ValueError,match='cancellation'):
         validate_joint_result(payload)
     from joint_content import normalize_cancellation_absence
@@ -155,3 +155,27 @@ def test_kit_label_does_not_add_or_rewrite_other_benefits(text):
 def test_kit_label_preserves_bold_markup():
     from joint_content import normalize_spanish_kit_label
     assert normalize_spanish_kit_label({'benefits_es':'🎽 <strong>Bolsa del corredor</strong>: dorsal'}, 'Cycling')['benefits_es'] == '🎽 <strong>Kit del participante</strong>: dorsal'
+
+@pytest.mark.parametrize('placeholder', ['Not provided.', 'No information available.', 'No se indica.', 'Não consta nas fontes.'])
+def test_absence_uses_source_fact_instead_of_exact_phrase(placeholder):
+    payload=sample();payload['cancellation']=placeholder
+    assert all(validate_joint_result(payload)['cancellation'+suffix]=='' for suffix in ('','_pt','_es'))
+
+
+def test_confirmed_policy_cannot_disappear_in_all_languages():
+    payload=sample();payload['cancellation_source']='Refunds available until 1 May.'
+    with pytest.raises(ValueError,match='cancellation'):
+        validate_joint_result(payload)
+
+
+def test_request_budget_counts_actual_calls(monkeypatch):
+    from joint_content import RequestBudget
+    import _2_content_generation as generation
+    from unittest.mock import Mock
+    call=Mock(return_value='reply')
+    monkeypatch.setattr(generation._OPENAI_CLIENT.responses,'create',call)
+    budget=RequestBudget(3)
+    for _ in range(3):assert generation._budgeted_response({'model':'test'},budget)=='reply'
+    with pytest.raises(ValueError,match='budget'):
+        generation._budgeted_response({'model':'test'},budget)
+    assert call.call_count==3

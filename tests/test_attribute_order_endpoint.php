@@ -1,4 +1,5 @@
 <?php
+function add_filter(...$a){}
 // Полный обработчик с изолированным хранилищем: без WordPress, сети и PROD.
 define('ABSPATH',__DIR__);define('ARRAY_A','ARRAY_A');define('RF_TERM_AUDIT_DIR',sys_get_temp_dir().'/rf-order-endpoint-test-'.getmypid());
 function add_action(...$args){}

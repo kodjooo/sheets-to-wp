@@ -6,6 +6,7 @@
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 require_once __DIR__ . '/rf-import-attribute-integrity.php';
 require_once __DIR__ . '/rf-import-term-audit.php';
+require_once __DIR__ . '/rf-import-idempotency.php';
 
 add_action( 'rest_api_init', function () {
     register_rest_route( 'custom-api/v1', '/import-category-catalog/', array(
@@ -429,6 +430,19 @@ add_action( 'rest_api_init', function () {
 } );
 
 function rf_import_ensure_language( $request ) {
+    $transaction=null;
+    try {
+        rf_import_identity_tables();
+        $transaction=rf_import_transaction_begin();
+        $result=rf_import_ensure_language_exact($request);
+        rf_import_transaction_end($transaction,!is_wp_error($result));$transaction=null;
+        return $result;
+    } catch(Throwable $error) {
+        if($transaction)rf_import_transaction_end($transaction,false);
+        return new WP_Error('rf_translation_save_failed',$error->getMessage(),array('status'=>409));
+    }
+}
+function rf_import_ensure_language_exact( $request ) {
     global $wpdb;
     $origin = (int) $request['original_id'];
     $lang = (string) $request['lang_code'];
@@ -450,8 +464,18 @@ function rf_import_ensure_language( $request ) {
         return new WP_Error( 'rf_language_busy', 'Группа переводов занята', array( 'status' => 409 ) );
     }
     try {
-        $translations = (array) apply_filters( 'wpml_get_element_translations', null, $trid, 'post_product' );
-        $id = isset( $translations[$lang] ) ? (int) $translations[$lang]->element_id : 0;
+        $found=$wpdb->get_col($wpdb->prepare("SELECT element_id FROM {$wpdb->prefix}icl_translations WHERE trid=%d AND element_type='post_product' AND language_code=%s FOR UPDATE",$trid,$lang));
+        if(count($found)>1)return new WP_Error('rf_translation_ambiguous','Multiple translations exist for this language',array('status'=>409));
+        $id=$found?(int)$found[0]:0;
+        $guid=home_url('/?rf_import_translation='.$origin.'-'.$lang);
+        if(!$id){
+            $recover=$wpdb->get_col($wpdb->prepare("SELECT ID FROM {$wpdb->posts} WHERE post_type='product' AND post_status='draft' AND guid=%s",$guid));
+            if(count($recover)>1)return new WP_Error('rf_translation_ambiguous','Multiple incomplete translations exist',array('status'=>409));
+            if($recover){
+                $id=(int)$recover[0];
+                do_action('wpml_set_element_language_details',array('element_id'=>$id,'element_type'=>'post_product','trid'=>$trid,'language_code'=>$lang,'source_language_code'=>$details['language_code'],'check_duplicates'=>true));
+            }
+        }
         $expected = (int) $request['existing_id'];
         if ( $expected && get_post( $expected ) && $expected !== $id ) {
             return new WP_Error( 'rf_translation_conflict', 'Сохранённый ID принадлежит другой группе или языку', array( 'status' => 409 ) );
@@ -462,7 +486,7 @@ function rf_import_ensure_language( $request ) {
         if ( ! $id ) {
             $id = wp_insert_post( array(
                 'post_type' => 'product', 'post_status' => 'draft',
-                'post_title' => get_the_title( $origin ), 'post_author' => get_current_user_id(),
+                'post_title' => get_the_title( $origin ), 'post_author' => get_current_user_id(), 'guid'=>$guid,
             ), true );
             if ( is_wp_error( $id ) ) { return $id; }
             do_action( 'wpml_set_element_language_details', array(
@@ -482,8 +506,8 @@ function rf_import_ensure_language( $request ) {
         update_post_meta( $id, '_rf_import_language_scheme', 'PT_ES_EN' );
         $country = get_post_meta( $origin, 'event_country', true );
         if ( $country ) { update_post_meta( $id, 'event_country', $country ); }
-        $actual = apply_filters( 'wpml_post_language_details', null, $id );
-        $actual_trid = apply_filters( 'wpml_element_trid', null, $id, 'post_product' );
+        $actual = $wpdb->get_row($wpdb->prepare("SELECT language_code,trid FROM {$wpdb->prefix}icl_translations WHERE element_id=%d AND element_type='post_product'",$id),ARRAY_A);
+        $actual_trid = $actual['trid']??0;
         if ( ! is_array( $actual ) || $lang !== $actual['language_code'] || (int) $actual_trid !== (int) $trid ) {
             return new WP_Error( 'rf_language_link_failed', 'WPML не подтвердил связь перевода', array( 'status' => 500 ) );
         }

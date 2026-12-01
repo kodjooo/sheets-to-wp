@@ -8,17 +8,28 @@ SUFFIXES = {'en': '', 'pt': '_pt', 'es': '_es'}
 
 
 def normalize_cancellation_absence(payload):
-    """Наблюдавшаяся служебная фраза означает отсутствие сведений, а не политику."""
+    """Отсутствие единого подтверждённого факта означает пустую политику во всех языках."""
     if not isinstance(payload, dict):
         return payload
     result = dict(payload)
-    absent = 'no cancellation or refund policy is specified in the available information'
-    for suffix in SUFFIXES.values():
-        key = 'cancellation' + suffix
-        value = result.get(key)
-        if isinstance(value, str) and ' '.join(value.casefold().split()).rstrip('.') == absent:
-            result[key] = ''
+    source=result.get('cancellation_source')
+    if 'cancellation_source' in result and (source is None or isinstance(source,str) and not source.strip()):
+        for suffix in SUFFIXES.values():
+            result['cancellation'+suffix] = ''
     return result
+
+
+class RequestBudget:
+    """Один лимит реальных API-вызовов на этап, без перемножения SDK/внешних повторов."""
+    def __init__(self, limit):
+        self.limit=max(1,int(limit));self.used=0
+    @property
+    def remaining(self):
+        return self.limit-self.used
+    def consume(self):
+        if self.remaining<=0:
+            raise ValueError('AI request budget exhausted')
+        self.used+=1
 
 
 def content_prompt(text, trilingual=False):
@@ -34,6 +45,9 @@ def validate_joint_result(payload):
     if not isinstance(payload, dict):
         raise ValueError('Ожидался общий JSON PT/EN/ES')
     result = normalize_cancellation_absence(payload)
+    source=result.get('cancellation_source')
+    if source is not None and not isinstance(source,str):
+        raise ValueError('Invalid cancellation_source: expected a source quote or null')
     for lang, suffix in SUFFIXES.items():
         for key in ('title', 'summary', 'org_info', 'benefits', 'faq', 'cancellation'):
             name = key + suffix
@@ -49,6 +63,8 @@ def validate_joint_result(payload):
         present = [bool(result[key + suffix].strip()) for suffix in SUFFIXES.values()]
         if any(present) and not all(present):
             raise ValueError('Нарушен паритет трёх языков: ' + key)
+    if source and any(not result['cancellation'+suffix].strip() for suffix in SUFFIXES.values()):
+        raise ValueError('Confirmed cancellation_source requires translations in all three languages')
     faq_counts = [len(parse_faq_items(result['faq' + suffix])) for suffix in SUFFIXES.values()]
     if len(set(faq_counts)) != 1 or any(result['faq'+s].strip() and not parse_faq_items(result['faq'+s]) for s in SUFFIXES.values()):
         raise ValueError('В FAQ трёх языков различаются вопросы либо префиксы Q:/A:')
@@ -71,8 +87,20 @@ def joint_response_format():
             if key=='title':
                 properties[key+suffix]['description']+=' Translate generic race terms: '+{'en':'Maratón / Maratona → Marathon','pt':'Maratón / Marathon → Maratona','es':'Marathon / Maratona → Maratón'}[lang]+'. Preserve proper names and TEST markers.'
     properties.update({key:{'type':'string'} for key in ('image_prompt','organizer_name','organizer_email')})
+    properties['cancellation_source']={'anyOf':[{'type':'string'},{'type':'null'}],
+        'description':'One shared confirmed cancellation/refund fact: quote the original-language policy from the supplied source. Use null if no policy is found. Never use a statement that information is missing. All cancellation translations depend on this shared fact.'}
     return {'format':{'type':'json_schema','name':'race_content_pt_es_en','strict':True,
         'schema':{'type':'object','properties':properties,'required':list(properties),'additionalProperties':False}}}
+
+
+def joint_policy_response_format():
+    format=joint_response_format()
+    schema=format['format']['schema']
+    keys=['cancellation_source','cancellation','cancellation_pt','cancellation_es']
+    schema['properties']={key:schema['properties'][key] for key in keys}
+    schema['required']=keys
+    format['format']['name']='race_cancellation_repair'
+    return format
 
 
 def validate_cleaned_result(first, cleaned):
@@ -80,6 +108,8 @@ def validate_cleaned_result(first, cleaned):
     if not isinstance(cleaned, dict):
         raise ValueError('Ожидался общий результат очистки')
     result = dict(cleaned)
+    if 'cancellation_source' in source:
+        result['cancellation_source']=source['cancellation_source']
     # По исходному промпту эти поля очиститель обязан вернуть без изменений.
     for suffix in SUFFIXES.values():
         for key in ('title', 'summary', 'faq', 'cancellation'):

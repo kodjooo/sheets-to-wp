@@ -25,7 +25,7 @@ logger = get_logger()
 config = load_config()
 openai.api_key = config['openai_api_key']
 OPENCAGE_API_KEY = config.get("opencage_api_key")
-_OPENAI_CLIENT = OpenAI()
+_OPENAI_CLIENT = OpenAI(max_retries=0)
 
 def _parse_retry_delays(value: str | None) -> list[float]:
     if not value:
@@ -300,12 +300,20 @@ def translate_title_to_en(title: str) -> str:
         logger.error(f"❌ Ошибка при переводе заголовка: {e}")
         return ""
 
-def call_openai_assistant(text, file_ids=None, trilingual=False):
-    max_attempts = 3
+def _budgeted_response(request_kwargs, request_budget=None):
+    if request_budget is not None:
+        request_budget.consume()
+    return _OPENAI_CLIENT.responses.create(**request_kwargs)
+
+
+def call_openai_assistant(text, file_ids=None, trilingual=False, request_budget=None, repair_policy=False):
+    max_attempts = 1 if trilingual else 3
     for attempt in range(1, max_attempts + 1):
         try:
             model = config["openai_text_model"]
             system_prompt = content_prompt(_load_prompt_file(config["openai_system_prompt_file"]), trilingual)
+            if repair_policy:
+                system_prompt='Repair only the optional cancellation policy using the supplied source facts. Return the original-language confirmed policy quote as cancellation_source, or null when no policy is provided. If null, all three translations must be empty. Otherwise provide the same confirmed policy in English, European Portuguese and Spanish. Do not invent conditions or return absence-of-information boilerplate.'
             user_prompt = text
 
             logger.info("🤖 Отправка в OpenAI Responses API, модель: %s", model)
@@ -334,7 +342,8 @@ def call_openai_assistant(text, file_ids=None, trilingual=False):
                 "input": input_payload,
             }
             if trilingual:
-                request_kwargs['text'] = joint_response_format()
+                from joint_content import joint_policy_response_format
+                request_kwargs['text'] = joint_policy_response_format() if repair_policy else joint_response_format()
             reasoning_effort = config.get("openai_text_reasoning_effort")
             if reasoning_effort:
                 logger.info("🧠 Уровень размышления для текста: %s", reasoning_effort)
@@ -349,13 +358,13 @@ def call_openai_assistant(text, file_ids=None, trilingual=False):
                     logger.info("🌡️ Температура для текста: %s", temperature)
 
             try:
-                response = _OPENAI_CLIENT.responses.create(**request_kwargs)
+                response = _budgeted_response(request_kwargs, request_budget)
             except Exception as e:
                 message = str(e)
                 if "Unsupported parameter: 'temperature'" in message and "temperature" in request_kwargs:
                     logger.warning("⚠️ Модель не поддерживает temperature, повторяем без неё.")
                     request_kwargs.pop("temperature", None)
-                    response = _OPENAI_CLIENT.responses.create(**request_kwargs)
+                    response = _budgeted_response(request_kwargs, request_budget)
                 else:
                     raise
 
@@ -442,11 +451,11 @@ def call_organizer_contacts_assistant(text, file_ids=None):
             if attempt == max_attempts:
                 return None
 
-def call_second_openai_assistant(first_result, regulations_hint: str | None = None, trilingual=False):
+def call_second_openai_assistant(first_result, regulations_hint: str | None = None, trilingual=False, request_budget=None):
     """
     Вызывает второй запрос OpenAI Responses API с результатом первого ассистента.
     """
-    max_attempts = 3
+    max_attempts = 1 if trilingual else 3
     for attempt in range(1, max_attempts + 1):
         try:
             model = config["openai_second_model"]
@@ -492,13 +501,13 @@ def call_second_openai_assistant(first_result, regulations_hint: str | None = No
                     logger.info("🌡️ Температура для второго шага: %s", temperature)
 
             try:
-                response = _OPENAI_CLIENT.responses.create(**request_kwargs)
+                response = _budgeted_response(request_kwargs, request_budget)
             except Exception as e:
                 message = str(e)
                 if "Unsupported parameter: 'temperature'" in message and "temperature" in request_kwargs:
                     logger.warning("⚠️ Модель не поддерживает temperature, повторяем без неё.")
                     request_kwargs.pop("temperature", None)
-                    response = _OPENAI_CLIENT.responses.create(**request_kwargs)
+                    response = _budgeted_response(request_kwargs, request_budget)
                 else:
                     raise
 

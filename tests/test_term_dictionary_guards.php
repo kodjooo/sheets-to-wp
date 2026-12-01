@@ -1,4 +1,5 @@
 <?php
+function add_filter(...$a){}
 // Изолированные проверки подписей, контрольного снимка и приватности журнала.
 define('ABSPATH',__DIR__);define('ARRAY_A','ARRAY_A');define('RF_TERM_AUDIT_DIR',sys_get_temp_dir().'/rf-term-test-'.getmypid());
 function add_action(...$args){}

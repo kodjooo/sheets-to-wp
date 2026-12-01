@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+import hashlib
 
 import requests
 from import_notes import english_note_detail
@@ -13,7 +14,7 @@ from utils import parse_faq_items
 from country_profile import (CountryProfile, active_profile, activate_profile,
                              reset_profile, validate_spanish_row)
 from joint_content import (SUFFIXES, validate_joint_result, validate_cleaned_result,
-                           normalize_spanish_kit_label, normalize_cancellation_absence)
+                           normalize_spanish_kit_label, normalize_cancellation_absence, RequestBudget)
 
 SCHEME = 'PT_ES_EN'
 FIELDS = {'summary': 'SUMMARY', 'org_info': 'ORG INFO', 'benefits': 'BENEFITS', 'faq': 'FAQ'}
@@ -53,6 +54,36 @@ def source_title(row):
         if value:
             return value
     raise ValueError('Не заполнено название мероприятия: укажите его в RACE NAME (PT)')
+
+
+def prepare_coordinates(m, config, row):
+    """Карта необязательна; старые координаты пригодны лишь для той же локации."""
+    key = hashlib.sha256(json.dumps([active_profile().country, row.get('LOCATION', ''), row.get('LOCATION (CITY)', '')], ensure_ascii=False).encode()).hexdigest()
+    def pair(lat, lon):
+        try:
+            lat, lon = float(lat), float(lon)
+            return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 180 else None
+        except (ValueError, TypeError):
+            return None
+    coords = pair(row.get('LAT'), row.get('LON')) if row.get('_RF_IMPORT_LOCATION_KEY') == key else None
+    if not coords:
+        pid = row.get('WP PRODUCT ID ' + active_profile().language.upper())
+        if pid:
+            response = requests.get(config['wp_url'].rstrip('/') + '/wp-json/wc/v3/products/' + str(pid),
+                params={'lang': active_profile().language}, auth=(config['consumer_key'], config['consumer_secret']), timeout=45)
+            response.raise_for_status()
+            product = response.json()
+            meta = {item['key']: item['value'] for item in product.get('meta_data', [])}
+            if str(product.get('id')) == str(pid) and meta.get('_rf_import_location_key') == key:
+                coords = pair(meta.get('event_latitude'), meta.get('event_longitude'))
+    if not coords:
+        try:
+            coords = pair(*m.get_coordinates_with_city_fallback(row.get('LOCATION', ''), row.get('LOCATION (CITY)', '')))
+        except Exception as error:
+            logging.warning('Не удалось получить необязательные координаты: %s', error)
+    row.update(LAT=coords[0] if coords else '', LON=coords[1] if coords else '',
+               _RF_IMPORT_LOCATION_KEY=key if coords else '', _RF_CLEAR_COORDINATES=not bool(coords))
+    row['_RF_IMPORT_WARNINGS'] = [] if coords else ['Location could not be geocoded; the draft has no map coordinates.']
 
 
 def content(row, lang):
@@ -435,6 +466,50 @@ def _process(m, config, country, third, index, row, block, headers, write):
         regulations_url=regulations_url, regulations_text=regulations, regulations_pdf_path=pdf)
     if errors:
         raise ValueError('; '.join(errors))
+    if row.get('_RF_IMPORT_SCOPE'):
+        from import_identity import identity_key, identity_request
+        key = identity_key(row['_RF_IMPORT_SCOPE'], 'product', native)
+        recovered = identity_request(config, key, native, existing_id=row.get('WP PRODUCT ID ' + native.upper()))
+        row['_RF_IMPORT_KEY'] = key
+        if recovered:
+            write({'WP PRODUCT ID ' + native.upper(): recovered})
+    if row.get('_RF_IMPORT_SCOPE'):
+        from _6_create_variations import _load_all_variations
+        from sheet_event import ACTIVE
+        saved = {}
+        native_id = row.get('WP PRODUCT ID ' + native.upper())
+        for lang in LANGUAGES:
+            parent = row.get('WP PRODUCT ID ' + lang.upper())
+            if parent and lang != native:
+                if not native_id:
+                    raise ValueError('Saved translations cannot be verified without their original product')
+                identity_request(config, identity_key(row['_RF_IMPORT_SCOPE'], 'product', lang), lang,
+                    existing_id=parent, origin_id=native_id)
+        for lang in LANGUAGES:
+            parent = row.get('WP PRODUCT ID ' + lang.upper())
+            if parent:
+                saved[lang] = {int(v['id']): v for v in _load_all_variations(parent, lang=lang)}
+        for number, variation in block:
+            for lang in LANGUAGES:
+                vid = variation.get('WP VARIATION ID ' + lang.upper())
+                if vid and (not str(vid).isdigit() or int(vid) not in saved.get(lang, {})):
+                    raise ValueError('Saved variation ID cannot be verified in its product and language')
+        for number, variation in block:
+            known = set()
+            for lang, items in saved.items():
+                vid = variation.get('WP VARIATION ID ' + lang.upper())
+                if vid and str(vid).isdigit() and int(vid) in items:
+                    known.update(str(meta['value']) for meta in items[int(vid)].get('meta_data', [])
+                                 if meta.get('key') == '_rf_import_row_uuid_v1' and meta.get('value'))
+            if len(known) > 1:
+                raise ValueError('Saved language versions have conflicting variation identities')
+            if known:
+                value = known.pop()
+                if variation.get('_RF_ROW_UUID') != value:
+                    if ACTIVE.get():
+                        ACTIVE.get().set_row_uuid(number, value)
+                    variation['_RF_ROW_UUID'] = value
+    prepare_coordinates(m, config, row)
     # Каждый явный Revised заново получает тексты; STATUS и сохранённые ID управляют повтором.
     if m.SKIP_AI:
         raise ValueError('Трёхъязычный импорт требует настоящие тексты: SKIP_AI должен быть false')
@@ -448,21 +523,46 @@ def _process(m, config, country, third, index, row, block, headers, write):
     source_prompt = 'EVENT TITLE (input; generate PT, EN and ES titles): '+input_title+'\n\n'+source_prompt
     # Неполный ответ модели повторяем в прежнем лимите, не ослабляя языковые проверки.
     attempts = 1 + max(0, m.PT_RETRY_ATTEMPTS)
+    budget=RequestBudget(attempts)
+    first=None;error=None;repair_policy=False
     for attempt in range(attempts):
-        first = normalize_cancellation_absence(m.call_openai_assistant(source_prompt, file_ids=file_ids, trilingual=True))
+        if not budget.remaining:
+            break
         try:
+            prompt=source_prompt
+            if repair_policy:
+                prompt='Repair the cancellation translations. Validation error: '+str(error)+'\nConfirmed policy: '+str(first.get('cancellation_source'))+'\n\n'+source_prompt
+            reply=m.call_openai_assistant(prompt,file_ids=file_ids,trilingual=True,request_budget=budget,repair_policy=repair_policy)
+            if repair_policy and not isinstance(reply,dict):
+                raise ValueError('cancellation repair did not return valid translations')
+            if repair_policy and isinstance(reply,dict):
+                if reply.get('cancellation_source') != first.get('cancellation_source'):
+                    raise ValueError('cancellation repair changed the confirmed source policy')
+                # Остальные уже сгенерированные поля не меняются при исправлении политики.
+                first=dict(first,**{key:reply.get(key) for key in ('cancellation','cancellation_pt','cancellation_es')})
+            else:
+                first=reply
+            first=normalize_cancellation_absence(first)
             validate_joint_result(first)
             break
-        except ValueError as error:
+        except ValueError as failure:
+            error=failure
+            repair_policy='cancellation' in str(failure) and isinstance(first,dict) and bool(first.get('cancellation_source'))
             if attempt + 1 == attempts:
                 raise
-            logging.warning('Повтор общей генерации PT/EN/ES (%s/%s): %s', attempt + 1, attempts, error)
+            logging.warning('Повтор генерации PT/EN/ES (%s/%s): %s', attempt + 1, attempts, failure)
+    else:
+        raise ValueError('Could not generate consistent language content')
+    validate_joint_result(first)
     first = m.normalize_regulations_link_block(first, regulations_url, trilingual=True)
     result = None
     error = None
+    budget=RequestBudget(attempts)
     for _ in range(1 + max(0, m.PT_RETRY_ATTEMPTS)):
+        if not budget.remaining:
+            break
         cleaned = m.call_second_openai_assistant(first,
-            regulations_hint='REGULATIONS LINK: '+(regulations_url or '(empty)'), trilingual=True)
+            regulations_hint='REGULATIONS LINK: '+(regulations_url or '(empty)'), trilingual=True,request_budget=budget)
         try:
             result = validate_cleaned_result(first, cleaned)
             break
@@ -494,10 +594,6 @@ def _process(m, config, country, third, index, row, block, headers, write):
         'ORGANIZER EMAIL': m._extract_valid_emails(result.get('organizer_email', ''))}.items() if k in headers})
     write(updates)
 
-    lat, lon = m.get_coordinates_with_city_fallback(row.get('LOCATION', ''), row.get('LOCATION (CITY)', ''))
-    row.update(LAT=lat if lat is not None else '', LON=lon if lon is not None else '')
-    if lat is None or lon is None:
-        raise ValueError('Не определены координаты')
     row['RF_MUNICIPALITY_NAME'] = m.resolve_municipality(row.get('LOCATION (CITY)', '')) if country.code == 'pt' else ''
     deadline, errors = m.parse_datetime(row.get('REGISTRATION DEADLINE', ''))
     if errors:
@@ -543,7 +639,7 @@ def _process(m, config, country, third, index, row, block, headers, write):
             if errors:
                 raise ValueError('Price schedule: ' + str(errors))
             entries[lang].append({'row_index': row_index, 'existing_variation_id': variation.get('WP VARIATION ID ' + lang.upper(), ''),
-                'regular_price': str(variation.get('PRICE') if variation.get('PRICE') is not None else '').strip(), 'attributes': attrs, 'price_schedule': schedule})
+                'regular_price': str(variation.get('PRICE') if variation.get('PRICE') is not None else '').strip(), 'attributes': attrs, 'price_schedule': schedule, '_RF_ROW_UUID': variation.get('_RF_ROW_UUID'), '_RF_IMPORT_SCOPE': row.get('_RF_IMPORT_SCOPE')})
         # Повторяющиеся исходные строки допустимы: связь сохраняется по строке и ID.
         # Разные исходные параметры перевод всё ещё не должен склеивать в один вариант.
         localized = {}
@@ -561,6 +657,8 @@ def _process(m, config, country, third, index, row, block, headers, write):
             target_id = variation.get('WP VARIATION ID ' + lang.upper())
             if lang != native and source_id and target_id:
                 link_variations(config, source_id, target_id, lang, allow_missing=True)
+    from sheet_event import assert_current
+    assert_current()
     ids = {}
     # Все родительские записи обновляются до окончательной сверки вариаций WPML.
     for lang in (native, 'en', third):
@@ -588,6 +686,7 @@ def _process(m, config, country, third, index, row, block, headers, write):
             reset_profile(token)
     mappings = {}
     for lang in (native, 'en', third):
+        assert_current()
         mapping = m.sync_variations_by_ids(ids[lang], entries[lang], lang=lang)
         mappings[lang] = mapping
         m.reapply_price_schedules(ids[lang], entries[lang], lang=lang, variation_ids=mapping)
@@ -603,7 +702,7 @@ def _process(m, config, country, third, index, row, block, headers, write):
     verify_categories(config, row['_RF_CATEGORY_PLAN'], ids)
     products = read_imported_products(config, ids)
     incomplete = str(row.get('STATUS') or '').lower() == m.STATUS_REVISED_INCOMPLETE.lower()
-    updates = {'LINK RACEFINDER': products[native].get('permalink', ''), 'NOTE': ''}
+    updates = {'LINK RACEFINDER': products[native].get('permalink', ''), 'NOTE': '; '.join(row.get('_RF_IMPORT_WARNINGS', []))}
     if incomplete:
         updates['WEBSITE SNAPSHOT HASH'] = m.compute_website_hash(row.get('WEBSITE', ''))[0]
     write(updates)
