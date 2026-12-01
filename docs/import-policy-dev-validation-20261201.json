@@ -1,0 +1,110 @@
+{
+  "date_moscow": "2026-12-01",
+  "python_tests_passed": 432,
+  "dev_branch": "ma/import-safety-20261201",
+  "dev_wordpress_commit": "ba5c875d",
+  "production_changed": false,
+  "production_publisher_commit": "c62eea5",
+  "production_wordpress_commit": "6d42cca2",
+  "backup_directory": "/home/developer/racefinder-validation/import-policy-dev-20261201",
+  "qa_worksheet": "DEV import safety 20261201",
+  "qa_worksheet_id": 569235837,
+  "qa_event_id": "TEST-SAFETY-20261201-POLICY-FINAL",
+  "creation_cases": [
+    "empty WP IDs; three drafts and twelve variations",
+    "readable website with unavailable regulations",
+    "unknown Spanish municipality without guessed province",
+    "unused category root absent"
+  ],
+  "update_cases": [
+    "same IDs without duplicate variations",
+    "price update on existing IDs",
+    "commissions retained after native-first admin form saves",
+    "reviewed content and multiline FAQ retained when replacement empty",
+    "existing publish/draft statuses preserved"
+  ],
+  "raw-update-audit": {
+    "ok": true,
+    "products": {
+      "pt": {
+        "id": 19689,
+        "status": "draft",
+        "variation_ids": [
+          19702,
+          19701,
+          19700,
+          19699
+        ],
+        "raw_content_and_faq_preserved": true,
+        "prices_and_fees_valid": true,
+        "distance_last": true
+      },
+      "en": {
+        "id": 19690,
+        "status": "publish",
+        "variation_ids": [
+          19698,
+          19697,
+          19696,
+          19695
+        ],
+        "raw_content_and_faq_preserved": true,
+        "prices_and_fees_valid": true,
+        "distance_last": true
+      },
+      "es": {
+        "id": 19688,
+        "status": "draft",
+        "variation_ids": [
+          19694,
+          19693,
+          19692,
+          19691
+        ],
+        "raw_content_and_faq_preserved": true,
+        "prices_and_fees_valid": true,
+        "distance_last": true
+      }
+    }
+  },
+  "final-audit": {
+    "ok": true,
+    "products": {
+      "pt": {
+        "id": 19689,
+        "status": "draft",
+        "variations": 4,
+        "prices_fees_and_terms_valid": true
+      },
+      "en": {
+        "id": 19690,
+        "status": "draft",
+        "variations": 4,
+        "prices_fees_and_terms_valid": true
+      },
+      "es": {
+        "id": 19688,
+        "status": "draft",
+        "variations": 4,
+        "prices_fees_and_terms_valid": true
+      }
+    }
+  },
+  "fixture-cleanup": {
+    "all_drafts": true,
+    "real_generated_content_restored": true,
+    "original_prices_restored": true,
+    "test_fees_retained": true,
+    "ids": {
+      "pt": 19689,
+      "en": 19690,
+      "es": 19688
+    }
+  },
+  "access-cleanup": {
+    "temporary_user_deleted": true,
+    "temporary_api_key_removed": true,
+    "drafts_retained": true,
+    "reassigned_to_user": 1
+  }
+}

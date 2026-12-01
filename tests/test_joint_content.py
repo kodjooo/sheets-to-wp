@@ -192,3 +192,16 @@ def test_benefits_must_have_same_number_of_items():
 def test_wrapping_inside_one_benefit_is_not_an_extra_item():
     payload=sample();payload.update(benefits=['Water\nat finish'],benefits_pt=['Água na chegada'],benefits_es=['Agua en la meta'])
     assert validate_joint_result(payload)['benefits']=='Water at finish'
+
+
+def test_cleaner_cannot_invent_missing_optional_content():
+    from joint_content import validate_cleaned_result
+    first=sample()
+    for suffix in ('','_pt','_es'):
+        first['org_info'+suffix]='';first['benefits'+suffix]=''
+    cleaned=deepcopy(first)
+    for suffix in ('','_pt','_es'):
+        cleaned['org_info'+suffix]='Unconfirmed generic information'
+        cleaned['benefits'+suffix]='Invented benefit'
+    result=validate_cleaned_result(first,cleaned)
+    assert all(result[key+suffix]=='' for suffix in ('','_pt','_es') for key in ('org_info','benefits'))

@@ -511,3 +511,19 @@ def test_preview_accepts_historic_title_column_for_spain(workflow,monkeypatch):
     workflow.row.update(COUNTRY='Spain',**{'RACE NAME (ES)':'','LOCATION (CITY)':'Unlisted QA municipality'})
     result=preview([workflow.row],workflow.headers,'https://example.test')[0]
     assert result['ready'] and result['title']==workflow.row['RACE NAME (PT)']
+
+
+def test_two_pdf_sources_keep_their_own_content(workflow,monkeypatch,tmp_path):
+    from types import SimpleNamespace
+    path=tmp_path/'shared.pdf';uploaded=[]
+    def extract(url):
+        path.write_bytes(b'%PDF website' if 'example.test/race' in url else b'%PDF regulations')
+        return '',str(path)
+    def upload(file,purpose):
+        uploaded.append(file[1] if isinstance(file,tuple) else file.read())
+        return SimpleNamespace(id='file-'+str(len(uploaded)))
+    workflow.row['REGULATIONS']='https://example.test/rules.pdf'
+    monkeypatch.setattr(m,'extract_text_from_url',extract)
+    monkeypatch.setattr(m.openai,'files',SimpleNamespace(create=upload))
+    workflow.run()
+    assert uploaded==[b'%PDF website',b'%PDF regulations']

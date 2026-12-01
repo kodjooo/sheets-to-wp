@@ -125,6 +125,11 @@ def validate_cleaned_result(first, cleaned):
     for suffix in SUFFIXES.values():
         for key in ('title', 'summary', 'faq', 'cancellation'):
             result[key+suffix] = source[key+suffix]
+    # Очиститель не создаёт сведения в блоке, который генератор оставил пустым.
+    for suffix in SUFFIXES.values():
+        for key in ('org_info', 'benefits'):
+            if not source[key + suffix].strip():
+                result[key + suffix] = source[key + suffix]
     for key in ('image_prompt', 'organizer_name', 'organizer_email'):
         if key in source:
             result[key] = source[key]
