@@ -427,3 +427,25 @@ def test_dictionary_preflight_is_read_only_and_scoped(monkeypatch):
     monkeypatch.setattr(tri.requests,'post',lambda url,**kwargs: posted.append(kwargs['json']) or Response())
     tri.preflight_dictionary({'wp_url':'https://example.test'}, [(2,{'ATTRIBUTE':'Running','VALUE':'Trail Run'})])
     assert posted==[{'items':[{'attribute_id':5,'labels':{'en':'Trail Run','pt':'Trail Run','es':'Carrera de montaña'}}],'verify_only':True}]
+
+
+def test_dictionary_failure_stops_before_generation_and_wp_creation(workflow, monkeypatch):
+    failure = Mock(side_effect=ValueError('Изменена используемая языковая группа'))
+    monkeypatch.setattr(tri, 'preflight_dictionary', failure)
+    with pytest.raises(ValueError, match='языковая группа'):
+        workflow.run()
+    m.call_openai_assistant.assert_not_called()
+    tri.resolve_categories.assert_not_called()
+    assert not workflow.created
+    assert workflow.row['STATUS'] == 'Revised (complete)'
+
+
+def test_no_value_time_is_absent_from_all_languages_without_editing_input(workflow):
+    workflow.row['RACE START TIME'] = 'NO VALUE'
+    workflow.child['RACE START TIME'] = 'no value'
+    workflow.run()
+    assert workflow.row['RACE START TIME'] == 'NO VALUE'
+    assert workflow.child['RACE START TIME'] == 'no value'
+    assert m.sync_variations_by_ids.call_count == 3
+    for call in m.sync_variations_by_ids.call_args_list:
+        assert all(a['name'] != 'Race Start Time' for entry in call.args[1] for a in entry['attributes'])

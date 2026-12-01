@@ -209,8 +209,27 @@ def update_status_to_published(row_index, headers):
     update_cell(row_index, "STATUS", "Published", headers)
 
 def batch_update_cells(row_index, updates: dict, headers):
-    for key, value in updates.items():
-        update_cell(row_index, key, value, headers)
+    # Поля одной строки записываются одним запросом, включая контрольные ID.
+    missing = [key for key in updates if key not in headers]
+    if missing:
+        raise ValueError('Не найдены колонки для записи: ' + ', '.join(missing))
+    data = [{'range': gspread.utils.rowcol_to_a1(row_index, headers.index(key) + 1),
+             'values': [[value]]} for key, value in updates.items()]
+    if not data:
+        return
+    for attempt in range(1, _update_retry_attempts + 1):
+        try:
+            _get_sheet_with_retry().batch_update(data, value_input_option='RAW')
+            return
+        except Exception as error:
+            _reset_sheet_cache()
+            if attempt == _update_retry_attempts:
+                raise RuntimeError('Не удалось записать поля строки ' + str(row_index)) from error
+            delay = _update_retry_base_delay * (2 ** (attempt - 1))
+            if '429' in str(error):
+                delay = max(delay, 30 * attempt)
+            logging.warning('Повтор пакетной записи строки %s через %s с: %s', row_index, delay, error)
+            time.sleep(delay)
 
 
 def update_only_blank_cells(row_index, updates: dict, headers, expected_identity=None) -> dict:
