@@ -280,7 +280,7 @@ def sync_variations_by_ids(product_id, variation_entries, lang: str | None = Non
                 if not created_id:
                     raise RuntimeError(f"Не удалось получить ID созданной вариации (product_id={product_id})")
                 final_id = int(created_id)
-                logging.info("🆕 Вариация создана: product=%s variation=%s", product_id, final_id)
+                logging.info("✅ Вариация создана или восстановлена: product=%s variation=%s", product_id, final_id)
 
         # Scheduled price changes (плагин miss-events, уровень вариации).
         # Отдельный идемпотентный PUT: гарантирует применение расписания даже

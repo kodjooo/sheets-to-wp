@@ -521,3 +521,5 @@ Keep entering the source event name in `RACE NAME (PT)`, as in the original work
 
 
 Для ветки `ma/import-safety-20261201` совместно развёртываются издатель и модули WordPress `rf-import-transaction.php`, `rf-import-idempotency.php`, `rf-import-attribute-integrity.php`, `rf-import-languages.php`; существующий журнал `rf-import-term-audit.php` сохраняется. Новые ручные поля и переменные окружения не требуются. Книга должна разрешать сервисному аккаунту создание временных NamedRanges и row developerMetadata. Все процессы издателя используют один доступный каталог LOG_FILE для блокировок. Проверка выполняется адресно через `--once --event-id` на отдельной DEV-вкладке; режим черновиков и ночное расписание PROD при такой проверке не меняются.
+
+Приёмка на существующем DEV (01.12.2026): 414 Python-тестов, 5 PHP-наборов, одна копия испанского мероприятия, три черновика/12 вариантов. Реальные формы админки, комиссии, потеря Sheet ID, повтор с изменённой ценой и перенос ячеек проверены. Отчёт: `docs/import-safety-dev-validation-20261201.json`. PROD не изменялся.

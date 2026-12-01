@@ -1,0 +1,178 @@
+{
+  "date_moscow": "2026-12-01",
+  "publisher_reviewed_commit": "cc4434b",
+  "peer_review": "No confirmed blocking findings on fixed candidate",
+  "python_tests_passed": 414,
+  "php_test_suites_passed": 5,
+  "qa": {
+    "event_id": "TEST-SAFETY-20261201",
+    "worksheet": "DEV import safety 20261201",
+    "worksheet_id": 569235837,
+    "url": "https://docs.google.com/spreadsheets/d/12fpkAlmHD7acDyE_jo_pvJ0-J5FOpVcGyapj0-SWOkE#gid=569235837",
+    "rows": 4,
+    "source_id": "3081"
+  },
+  "source_backup": "/home/developer/racefinder-validation/import-safety-dev-20261201",
+  "dev_branch": "ma/import-safety-20261201",
+  "dev_wordpress_commit": "ba5c875d9f4f233359baa1e7b903ca03fa24441c",
+  "previous_dev": {
+    "branch": "kt/74-distance-change",
+    "head": "8563082ce3744800ac1eeb0ebd206a7d9178d643",
+    "status": "?? design/",
+    "prod_head": "6d42cca29edf01aeef208d155c88cd748e4b445f"
+  },
+  "raw_audit": {
+    "ok": true,
+    "products": {
+      "pt": {
+        "id": 19651,
+        "status": "draft",
+        "variation_ids": [
+          19665,
+          19664,
+          19663,
+          19662
+        ],
+        "raw_attributes_valid": true,
+        "distance_last": true,
+        "parent_fee": "0.85",
+        "variation_fee": "2.35"
+      },
+      "en": {
+        "id": 19652,
+        "status": "draft",
+        "variation_ids": [
+          19661,
+          19660,
+          19659,
+          19658
+        ],
+        "raw_attributes_valid": true,
+        "distance_last": true,
+        "parent_fee": "0.85",
+        "variation_fee": "2.35"
+      },
+      "es": {
+        "id": 19650,
+        "status": "draft",
+        "variation_ids": [
+          19657,
+          19656,
+          19655,
+          19654
+        ],
+        "raw_attributes_valid": true,
+        "distance_last": true,
+        "parent_fee": "0.85",
+        "variation_fee": "2.35"
+      }
+    },
+    "owned_counts": {
+      "product": 3,
+      "product_variation": 12
+    }
+  },
+  "http_editor": {
+    "ok": true,
+    "events": [
+      {
+        "event_id": "TEST-SAFETY-20261201",
+        "scheme": "PT_ES_EN",
+        "products": [
+          {
+            "id": 19651,
+            "lang": "pt",
+            "variations": [
+              19665,
+              19664,
+              19663,
+              19662
+            ],
+            "variation_count": 4,
+            "status": "draft",
+            "parent_fee": "0.85",
+            "variation_fee": "2.35",
+            "real_admin_forms_saved": true,
+            "attributes_prices_ids_unchanged": true,
+            "public_http": 200,
+            "verified_after_all_translations_saved": true
+          },
+          {
+            "id": 19650,
+            "lang": "es",
+            "variations": [
+              19657,
+              19656,
+              19655,
+              19654
+            ],
+            "variation_count": 4,
+            "status": "draft",
+            "parent_fee": "0.85",
+            "variation_fee": "2.35",
+            "real_admin_forms_saved": true,
+            "attributes_prices_ids_unchanged": true,
+            "public_http": 200,
+            "verified_after_all_translations_saved": true
+          },
+          {
+            "id": 19652,
+            "lang": "en",
+            "variations": [
+              19661,
+              19660,
+              19659,
+              19658
+            ],
+            "variation_count": 4,
+            "status": "draft",
+            "parent_fee": "0.85",
+            "variation_fee": "2.35",
+            "real_admin_forms_saved": true,
+            "attributes_prices_ids_unchanged": true,
+            "public_http": 200,
+            "verified_after_all_translations_saved": true
+          }
+        ]
+      }
+    ],
+    "method": "Real wp-login, product edit HTML, load/save variations AJAX and post.php forms"
+  },
+  "term_failure": {
+    "missing_translation_error": "Attribute translation is unavailable. The previous attribute links were restored; please ask an administrator to review the dictionary.",
+    "missing_translation_restored": true,
+    "early_error": "Attribute translation is unavailable. The previous attribute links were restored; please ask an administrator to review the dictionary.",
+    "early_error_restored": true,
+    "ok": true
+  },
+  "sheet_safety": {
+    "insert_above_and_column_move": true,
+    "source_edit_rejected": true,
+    "structure_restored": true,
+    "ids_prices_content_preserved": true
+  },
+  "repeat": {
+    "ok": true,
+    "native_product_id_and_first_variant_ids_cleared": true,
+    "product_ids_unchanged": true,
+    "all_12_variation_ids_unchanged": true,
+    "parent_fee": "0.85",
+    "variation_fee": "2.35",
+    "first_variant_price_increased_by": "1.00",
+    "other_prices_unchanged": true,
+    "status": "draft"
+  },
+  "production": {
+    "wordpress_commit": "6d42cca29edf01aeef208d155c88cd748e4b445f",
+    "publisher_commit": "c62eea52bc03a44a8430ed37a76ed4946f05f25b",
+    "changed_by_this_task": false
+  },
+  "limitation": "Sheets has no compare-and-swap; do not sort/edit the event source block during import. Concurrent source changes detected by guards require a retry.",
+  "temporary_access": {
+    "user_deleted": true,
+    "api_key_removed": true,
+    "runtime_env_removed": true,
+    "drafts_retained": true
+  },
+  "logging_note": "The creation endpoint can return an existing variation; the log now says created or recovered."
+}
