@@ -79,7 +79,7 @@ class EventSheet:
         items = [item['developerMetadata'] for item in response.json().get('matchedDeveloperMetadata', [])]
         for sheet in metadata['sheets']:
             sid = sheet['properties']['sheetId']
-            sheet['developerMetadata'] = [item for item in items if item.get('location', {}).get('dimensionRange', {}).get('sheetId') == sid]
+            sheet['developerMetadata'] = [item for item in items if item.get('location', {}).get('dimensionRange', {}).get('sheetId', 0) == sid]
         return metadata
 
     def _batch(self, requests):

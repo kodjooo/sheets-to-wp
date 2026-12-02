@@ -90,6 +90,10 @@ class ZeroGridSheet(FakeSheet):
         self.metadata['sheets'][0]['properties']['sheetId'] = 0
     def batch(self, sid, body):
         super().batch(sid, body)
+        for item in self.metadata['sheets'][0]['developerMetadata']:
+            dimension = item.get('location', {}).get('dimensionRange', {})
+            if dimension.get('sheetId') == 0:
+                del dimension['sheetId']
         for named in self.metadata['namedRanges']:
             grid = named['range']
             for key in ('sheetId', 'startRowIndex', 'startColumnIndex'):
@@ -117,3 +121,20 @@ def test_implicit_zero_sheet_still_rejects_another_sheet(tmp_path, monkeypatch):
         assert not sheet.writes
     finally:
         s.close()
+
+
+def test_implicit_zero_sheet_reuses_existing_row_uuid_on_repeat(tmp_path, monkeypatch):
+    monkeypatch.setenv('LOG_FILE', str(tmp_path/'test.log'))
+    sheet = ZeroGridSheet(); first = session(sheet)
+    try:
+        first.begin(); key = first.event_rows[0][1]['_RF_ROW_UUID']
+    finally:
+        first.close()
+    count = len(sheet.metadata['sheets'][0]['developerMetadata'])
+    second = session(sheet)
+    try:
+        second.begin()
+        assert second.event_rows[0][1]['_RF_ROW_UUID'] == key
+        assert len(sheet.metadata['sheets'][0]['developerMetadata']) == count
+    finally:
+        second.close()
