@@ -1,0 +1,159 @@
+{
+  "date_moscow": "2026-12-02",
+  "publisher_code_commit": "a7a721e",
+  "wordpress_commit": "fc7364d3",
+  "event_id": "TEST-PROD-CREATE-20261202",
+  "source_event_id": 3081,
+  "test_copy": true,
+  "worksheet": "PROD create QA 20261202",
+  "spreadsheet_id": "12fpkAlmHD7acDyE_jo_pvJ0-J5FOpVcGyapj0-SWOkE",
+  "worksheet_id": 1934543260,
+  "worksheet_url": "https://docs.google.com/spreadsheets/d/12fpkAlmHD7acDyE_jo_pvJ0-J5FOpVcGyapj0-SWOkE/edit#gid=1934543260",
+  "all_wp_ids_empty_before_run": true,
+  "all_created_ids_new": true,
+  "max_post_id_before": 93787,
+  "run": {
+    "attempted": 1,
+    "completed": 1,
+    "failed": 0
+  },
+  "database_validation": {
+    "ok": true,
+    "products": {
+      "pt": {
+        "id": 93789,
+        "title": "TEST PROD 20261202 — Trail Torres del Foc 2026",
+        "status": "draft",
+        "language": "pt",
+        "parent_price": "32",
+        "variations": [
+          {
+            "id": 93799,
+            "price": "82",
+            "language": "pt",
+            "parent_id": 93789
+          },
+          {
+            "id": 93800,
+            "price": "59",
+            "language": "pt",
+            "parent_id": 93789
+          },
+          {
+            "id": 93801,
+            "price": "40",
+            "language": "pt",
+            "parent_id": 93789
+          },
+          {
+            "id": 93802,
+            "price": "32",
+            "language": "pt",
+            "parent_id": 93789
+          }
+        ],
+        "attribute_terms_language_valid": true,
+        "distance_last": true
+      },
+      "en": {
+        "id": 93790,
+        "title": "TEST PROD 20261202 — Trail Torres del Foc 2026",
+        "status": "draft",
+        "language": "en",
+        "parent_price": "32",
+        "variations": [
+          {
+            "id": 93795,
+            "price": "82",
+            "language": "en",
+            "parent_id": 93790
+          },
+          {
+            "id": 93796,
+            "price": "59",
+            "language": "en",
+            "parent_id": 93790
+          },
+          {
+            "id": 93797,
+            "price": "40",
+            "language": "en",
+            "parent_id": 93790
+          },
+          {
+            "id": 93798,
+            "price": "32",
+            "language": "en",
+            "parent_id": 93790
+          }
+        ],
+        "attribute_terms_language_valid": true,
+        "distance_last": true
+      },
+      "es": {
+        "id": 93788,
+        "title": "TEST PROD 20261202 — Trail Torres del Foc 2026",
+        "status": "draft",
+        "language": "es",
+        "parent_price": "32",
+        "variations": [
+          {
+            "id": 93791,
+            "price": "82",
+            "language": "es",
+            "parent_id": 93788
+          },
+          {
+            "id": 93792,
+            "price": "59",
+            "language": "es",
+            "parent_id": 93788
+          },
+          {
+            "id": 93793,
+            "price": "40",
+            "language": "es",
+            "parent_id": 93788
+          },
+          {
+            "id": 93794,
+            "price": "32",
+            "language": "es",
+            "parent_id": 93788
+          }
+        ],
+        "attribute_terms_language_valid": true,
+        "distance_last": true
+      }
+    },
+    "wpml_group": [
+      {
+        "element_id": "93790",
+        "language_code": "en",
+        "source_language_code": "es"
+      },
+      {
+        "element_id": "93788",
+        "language_code": "es",
+        "source_language_code": null
+      },
+      {
+        "element_id": "93789",
+        "language_code": "pt",
+        "source_language_code": "es"
+      }
+    ],
+    "variation_translation_groups_valid": true,
+    "all_ids_new": true
+  },
+  "main_sheet_validation": {
+    "main_sheet_values_unchanged": true,
+    "changed_rows": []
+  },
+  "source_values_preserved": true,
+  "note": "",
+  "backup_directory": "/home/developer/racefinder-validation/cold-create-prod-20261202",
+  "environment_file_unchanged": true,
+  "scheduler_unchanged": true,
+  "dev_unchanged": true
+}
