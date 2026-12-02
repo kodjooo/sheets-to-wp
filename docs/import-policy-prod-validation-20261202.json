@@ -1,0 +1,76 @@
+{
+  "date_moscow": "2026-12-02",
+  "publisher_tested_code_commit": "ea19f28",
+  "wordpress_commit": "fc7364d36d536f6fe312b1a79b51f289190286ac",
+  "wordpress_branch": "main",
+  "python_tests_passed": 435,
+  "php_test_suites_passed": 5,
+  "backup_directory": "/home/developer/racefinder-validation/import-release-prod-20261202",
+  "full_database_backup": "database-before.sql",
+  "scope": "One existing draft event reprocessed through main.py --once --event-id 3193; no new event created",
+  "event": {
+    "id": 3193,
+    "name": "V Trail do Cerco",
+    "row": 9352,
+    "sheet_status": "Published",
+    "note": "",
+    "three_product_ids": {
+      "PT": 93685,
+      "EN": 93687,
+      "ES": 93694
+    },
+    "source_values_preserved": true,
+    "other_sheet_rows_changed": []
+  },
+  "persisted_database_audit": {
+    "ok": true,
+    "products": {
+      "pt": {
+        "id": 93685,
+        "status": "draft",
+        "variations": 4,
+        "ids_prices_fees_preserved": true,
+        "language_terms_valid": true,
+        "distance_attribute_present": false,
+        "distance_last": null
+      },
+      "en": {
+        "id": 93687,
+        "status": "draft",
+        "variations": 4,
+        "ids_prices_fees_preserved": true,
+        "language_terms_valid": true,
+        "distance_attribute_present": false,
+        "distance_last": null
+      },
+      "es": {
+        "id": 93694,
+        "status": "draft",
+        "variations": 4,
+        "ids_prices_fees_preserved": true,
+        "language_terms_valid": true,
+        "distance_attribute_present": false,
+        "distance_last": null
+      }
+    }
+  },
+  "sheet_anchors": {
+    "temporary_ranges_removed": true,
+    "one_identity_per_event_row": true,
+    "rows": 4
+  },
+  "scheduler": {
+    "run_on_startup": false,
+    "time_moscow": "02:00",
+    "unchanged": true
+  },
+  "environment_file_unchanged": true,
+  "dev_unchanged": true,
+  "theme_unchanged": true,
+  "deployment_fix": "Support omitted zero sheetId in Google named ranges and row metadata; safeguards remain enabled",
+  "final_run": {
+    "attempted": 1,
+    "completed": 1,
+    "failed": 0
+  }
+}
