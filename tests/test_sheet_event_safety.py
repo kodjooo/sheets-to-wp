@@ -30,7 +30,7 @@ class FakeSheet:
         self.writes.append(body)
         for item in body['data']:
             grid=next(r['range'] for r in self.metadata['namedRanges'] if r['name']==item['range'])
-            self.values[grid['startRowIndex']-1][grid['startColumnIndex']]=item['values'][0][0]
+            self.values[grid['startRowIndex']-1][grid.get('startColumnIndex',0)]=item['values'][0][0]
 
 
 def session(sheet):
@@ -80,3 +80,40 @@ def test_sheets_rate_limit_is_retried(monkeypatch):
     call=Mock(side_effect=[Limited(),42]);sleep=Mock();monkeypatch.setattr('sheet_event.time.sleep',sleep)
     assert retry_sheet(call)==42
     assert call.call_count==2 and sleep.call_args.args[0]>=30
+
+
+class ZeroGridSheet(FakeSheet):
+    # Google не возвращает нулевой sheetId у диапазонов основной вкладки.
+    id = 0
+    def __init__(self):
+        super().__init__()
+        self.metadata['sheets'][0]['properties']['sheetId'] = 0
+    def batch(self, sid, body):
+        super().batch(sid, body)
+        for named in self.metadata['namedRanges']:
+            grid = named['range']
+            for key in ('sheetId', 'startRowIndex', 'startColumnIndex'):
+                if grid.get(key) == 0:
+                    del grid[key]
+
+
+def test_implicit_zero_sheet_and_column_indices_allow_verified_write(tmp_path, monkeypatch):
+    monkeypatch.setenv('LOG_FILE', str(tmp_path/'test.log'))
+    sheet = ZeroGridSheet(); s = session(sheet)
+    try:
+        s.begin(); s.write(2, {'ID': 'QA', 'WP PRODUCT ID PT': 88})
+        assert sheet.values[0][3] == 88
+    finally:
+        s.close()
+
+
+def test_implicit_zero_sheet_still_rejects_another_sheet(tmp_path, monkeypatch):
+    monkeypatch.setenv('LOG_FILE', str(tmp_path/'test.log'))
+    sheet = ZeroGridSheet(); s = session(sheet)
+    try:
+        s.begin(); sheet.metadata['namedRanges'][0]['range']['sheetId'] = 7
+        with pytest.raises(ValueError, match='structure changed'):
+            s.write(2, {'WP PRODUCT ID PT': 88})
+        assert not sheet.writes
+    finally:
+        s.close()

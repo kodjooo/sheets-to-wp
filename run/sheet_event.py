@@ -164,9 +164,9 @@ class EventSheet:
         positions = {}
         for (n, header), name in self.names.items():
             grid = ranges.get(name)
-            if not grid or grid.get('sheetId') != self.sheet.id or grid['endRowIndex'] - grid['startRowIndex'] != 1 or grid['endColumnIndex'] - grid['startColumnIndex'] != 1:
+            if not grid or grid.get('sheetId', 0) != self.sheet.id or grid['endRowIndex'] - grid.get('startRowIndex', 0) != 1 or grid['endColumnIndex'] - grid.get('startColumnIndex', 0) != 1:
                 raise ValueError('The spreadsheet structure changed during import; retry this event')
-            positions.setdefault(n, set()).add(grid['startRowIndex'] + 1)
+            positions.setdefault(n, set()).add(grid.get('startRowIndex', 0) + 1)
         if any(len(p) != 1 for p in positions.values()):
             raise ValueError('Event rows changed during import; retry this event')
         actual_rows = [next(iter(positions[n])) for n, _ in self.rows]
@@ -191,7 +191,7 @@ class EventSheet:
         live_headers = batches[0]['values'][0]
         values = batches[1].get('values', [])
         for (n, header), name in self.names.items():
-            col = ranges[name]['startColumnIndex']
+            col = ranges[name].get('startColumnIndex', 0)
             if col >= len(live_headers) or live_headers[col] != header:
                 raise ValueError('Spreadsheet headers changed during import; retry this event')
         for offset, (n, _) in enumerate(self.rows):
