@@ -246,6 +246,10 @@ def sync_variations_by_ids(product_id, variation_entries, lang: str | None = Non
                 raise ValueError('Saved variation identity was not confirmed')
 
         if existing_id:
+            # В LEGACY пустая исходная цена не стирает уже внесённую на сайте.
+            if entry.get('_RF_KEEP_EMPTY_PRICE') and payload.get('regular_price') == '':
+                payload['regular_price'] = existing_by_id[existing_id].get('regular_price', '')
+                desired_norm = _normalize_payload(payload)
             current_norm = _normalize_existing_variation(existing_by_id[existing_id])
             if current_norm != desired_norm:
                 endpoint = f"products/{product_id}/variations/{existing_id}"

@@ -446,6 +446,8 @@ function rf_import_ensure_language_exact( $request ) {
     global $wpdb;
     $origin = (int) $request['original_id'];
     $lang = (string) $request['lang_code'];
+    $scheme = $request['scheme'] ?? 'PT_ES_EN';
+    if (!in_array($scheme, array('LEGACY','PT_ES_EN'), true)) { return new WP_Error('rf_invalid_scheme','Invalid language scheme',array('status'=>400)); }
     if ( 'product' !== get_post_type( $origin ) || ! current_user_can( 'edit_post', $origin ) ) {
         return new WP_Error( 'rf_invalid_origin', 'Недоступное исходное мероприятие', array( 'status' => 403 ) );
     }
@@ -503,7 +505,7 @@ function rf_import_ensure_language_exact( $request ) {
         // Такой же переход к самостоятельному переводу используется в seed-es Кирилла.
         delete_post_meta( $id, '_icl_lang_duplicate_of' );
         update_post_meta( $id, '_rf_import_origin', $origin );
-        update_post_meta( $id, '_rf_import_language_scheme', 'PT_ES_EN' );
+        update_post_meta( $id, '_rf_import_language_scheme', $scheme );
         $country = get_post_meta( $origin, 'event_country', true );
         if ( $country ) { update_post_meta( $id, 'event_country', $country ); }
         $actual = $wpdb->get_row($wpdb->prepare("SELECT language_code,trid FROM {$wpdb->prefix}icl_translations WHERE element_id=%d AND element_type='post_product'",$id),ARRAY_A);

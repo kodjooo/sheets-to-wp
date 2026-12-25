@@ -157,12 +157,12 @@ def auth_token(config):
     return get_jwt_token()
 
 
-def ensure_translation(config, origin, lang, existing=None):
+def ensure_translation(config, origin, lang, existing=None, scheme=None):
     from _3_create_product import get_jwt_token
     response = requests.post(
         config['wp_url'].rstrip('/') + '/wp-json/custom-api/v1/ensure-language/',
         headers={'Authorization': 'Bearer ' + (config.get('_import_jwt') or get_jwt_token())},
-        json={'original_id': int(origin), 'lang_code': lang, 'existing_id': int(existing) if existing else 0}, timeout=45)
+        json={'original_id': int(origin), 'lang_code': lang, 'existing_id': int(existing) if existing else 0, **({'scheme': scheme} if scheme else {})}, timeout=45)
     response.raise_for_status()
     data = response.json()
     if data.get('language') != lang or not data.get('independent') or not data.get('id'):

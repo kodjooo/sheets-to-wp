@@ -1,3 +1,4 @@
+from contextlib import ExitStack
 # С этим файлом будем работать
 
 import os
@@ -413,16 +414,23 @@ def run_automation(event_id=None):
             logging.info(f"📌 Обработка {row.get('STATUS')} (ID={row.get('ID')})")
 
             token = None
+            event_stack = ExitStack()
+            legacy_mode = False
             try:
                 profile = profile_for_row(row)
                 token = activate_profile(profile)
                 from trilingual_import import language_scheme, process_trilingual
+                from sheet_event import event_sheet
                 if language_scheme(row) == 'PT_ES_EN':
-                    from sheet_event import event_sheet
                     with event_sheet(row_index, row, rows[i + 1:], headers, config['wp_url']):
                         process_trilingual(sys.modules[__name__], row_index, row, rows[i + 1:], headers)
                     completed_ids.append(attempted_ids[-1])
                     continue
+                legacy_mode = True
+                event_stack.enter_context(event_sheet(row_index, row, rows[i + 1:], headers, config['wp_url']))
+                from legacy_import_safety import prepare_legacy
+                legacy_rows = prepare_legacy(config, row_index, row, rows[i + 1:],
+                    lambda updates: _batch_update_cells(row_index, updates, headers))
                 if profile == ES:
                     validate_spanish_row(row, headers, config['wp_url'])
                 row = profile.prepare_row(row)
@@ -733,11 +741,25 @@ def run_automation(event_id=None):
                     if cat
                 ]
 
-                existing_pt_product_id = _cell_value_as_str(row.get("WP PRODUCT ID PT", "")) if (not is_incomplete or profile == ES) else ""
+                # Для обеих Revised-веток сохранённый ID продолжает прежнюю карточку.
+                sources = dict(legacy_rows)
+                for entry in variation_entries_pt + variation_entries_en:
+                    entry['_RF_KEEP_EMPTY_PRICE'] = True
+                    original = sources.get(entry['row_index'], {})
+                    for key in ('_RF_ROW_UUID', '_RF_IMPORT_SCOPE'):
+                        if original.get(key):
+                            entry[key] = original[key]
+                existing_pt_product_id = _cell_value_as_str(row.get("WP PRODUCT ID PT", ""))
+                def save_primary_id(pid):
+                    if not pid:
+                        raise RuntimeError('WordPress did not return the primary product ID')
+                    batch_update_cells(row_index, {'WP PRODUCT ID PT': pid}, headers)
+                    row['WP PRODUCT ID PT'] = pid
                 pt_product_id = create_product_pt_primary(
                     last_main_row,
-                    existing_product_id=existing_pt_product_id or None
+                    existing_product_id=existing_pt_product_id or None, on_created=save_primary_id
                 )
+                save_primary_id(pt_product_id)
                 if profile == ES:
                     if not pt_product_id:
                         raise RuntimeError("Не получен ID испанской карточки")
@@ -780,22 +802,19 @@ def run_automation(event_id=None):
                 assign_attributes_to_product(pt_product_id, attr_payload, lang=active_profile().language)
                 pt_row_to_variation_id = sync_variations_by_ids(pt_product_id, variation_entries_pt, lang=active_profile().language)
 
-                existing_en_product_id = _cell_value_as_str(row.get("WP PRODUCT ID EN", "")) if (not is_incomplete or profile == ES) else ""
+                from legacy_import_safety import ensure_legacy_english
+                existing_en_product_id = ensure_legacy_english(config, row, pt_product_id,
+                    lambda updates: batch_update_cells(row_index, updates, headers))
                 en_product_id = create_product_pt(
-                    last_main_row,
-                    pt_product_id,
-                    attributes=attr_payload,
-                    last_variations=variation_entries_en,
-                    config=config,
-                    existing_pt_product_id=existing_en_product_id or None,
-                    on_created=(lambda product_id: batch_update_cells(
-                        row_index, {"WP PRODUCT ID EN": product_id}, headers)) if profile == ES else None
+                    last_main_row, pt_product_id,
+                    attributes=attr_payload, last_variations=None, config=config,
+                    existing_pt_product_id=existing_en_product_id,
+                    on_created=lambda pid: batch_update_cells(row_index, {'WP PRODUCT ID EN': pid}, headers),
                 )
-                if profile == ES:
-                    if not en_product_id:
-                        raise RuntimeError("Не получен ID английского перевода")
-                    batch_update_cells(row_index, {"WP PRODUCT ID EN": en_product_id}, headers)
-                last_main_row["en_product_id"] = en_product_id
+                if int(en_product_id or 0) != int(existing_en_product_id):
+                    raise ValueError('WordPress replaced the saved English product ID')
+                batch_update_cells(row_index, {'WP PRODUCT ID EN': en_product_id}, headers)
+                last_main_row['en_product_id'] = en_product_id
                 en_row_to_variation_id = sync_variations_by_ids(en_product_id, variation_entries_en, lang="en")
 
                 # Final hard reconcile pass for BOTH langs.
@@ -822,6 +841,10 @@ def run_automation(event_id=None):
                     {active_profile().language: pt_row_to_variation_id, 'en': en_row_to_variation_id},
                 )
 
+                from legacy_import_safety import verify_legacy
+                verify_legacy(config, {active_profile().language: pt_product_id, 'en': en_product_id},
+                    {active_profile().language: pt_row_to_variation_id, 'en': en_row_to_variation_id})
+
                 snapshot_hash = ""
                 if is_incomplete:
                     snapshot_hash, _ = compute_website_hash(row.get("WEBSITE", ""))
@@ -846,8 +869,17 @@ def run_automation(event_id=None):
 
             except Exception as e:
                 logging.exception(f"❌ Ошибка при обработке Revised ID={row.get('ID')}")
+                if legacy_mode and 'NOTE' in headers:
+                    try:
+                        batch_update_cells(row_index, {'NOTE': 'Legacy import incomplete: ' + english_note_detail(e, event_id=row.get('ID'), row_index=row_index)[:350]}, headers)
+                    except Exception:
+                        logging.exception('Could not save legacy import error for ID=%s', row.get('ID'))
                 continue
             finally:
+                try:
+                    event_stack.close()
+                except Exception:
+                    logging.exception('Could not close the event spreadsheet guard for ID=%s', row.get('ID'))
                 if token is not None:
                     reset_profile(token)
 

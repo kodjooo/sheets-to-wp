@@ -20,6 +20,45 @@ add_action('rest_api_init',function(){
         'callback'=>'rf_import_identity',
     ]);
 });
+// Чистое чтение сохранённых ID, включая родителей вариантов: без привязки и создания.
+add_action('rest_api_init',function(){
+    register_rest_route('custom-api/v1','/import-saved-records/',[
+        'methods'=>'GET','permission_callback'=>static function(){return current_user_can('manage_woocommerce');},
+        'callback'=>'rf_import_saved_records',
+    ]);
+});
+function rf_import_saved_records($request) {
+    global $wpdb;
+    $raw=(string)$request->get_param('ids');
+    if(!preg_match('/^[1-9][0-9]*(,[1-9][0-9]*)*$/',$raw))return new WP_Error('rf_saved_ids','Invalid saved IDs',['status'=>400]);
+    $ids=array_unique(array_map('intval',explode(',',$raw)));
+    if(count($ids)>100)return new WP_Error('rf_saved_ids','Too many saved IDs',['status'=>400]);
+    $records=[];
+    foreach($ids as $id){
+        $r=rf_import_identity_record($id);
+        if(!$r||!in_array($r['post_type'],['product','product_variation'],true)||!current_user_can('edit_post',$id))return new WP_Error('rf_saved_missing','Saved WordPress record is unavailable',['status'=>409]);
+        $records[$id]=$r;
+        if($r['post_type']==='product_variation'){
+            $parent=rf_import_identity_record($r['post_parent']);
+            if(!$parent||$parent['post_type']!=='product'||!current_user_can('edit_post',(int)$parent['ID']))return new WP_Error('rf_saved_parent','Saved variation parent is unavailable',['status'=>409]);
+            $records[(int)$parent['ID']]=$parent;
+        }
+    }
+    // Восстановление отсутствующего ID второго языка опирается на ту же группу WPML.
+    foreach(array_values($records) as $r){
+        if($r['post_type']!=='product'||!$r['trid'])continue;
+        $peers=$wpdb->get_col($wpdb->prepare("SELECT element_id FROM {$wpdb->prefix}icl_translations WHERE element_type='post_product' AND trid=%d",(int)$r['trid']));
+        foreach($peers as $pid){
+            $peer=rf_import_identity_record($pid);
+            if(!$peer||!current_user_can('edit_post',(int)$pid))return new WP_Error('rf_saved_peer','Saved translation is unavailable',['status'=>409]);
+            $records[(int)$pid]=$peer;
+        }
+    }
+    $result=[];
+    foreach($records as $r)$result[]=['id'=>(int)$r['ID'],'type'=>$r['post_type'],'parent_id'=>(int)$r['post_parent'],'language'=>$r['lang'],'translation_group'=>(int)$r['trid'],'status'=>$r['post_status']];
+    return rest_ensure_response(['records'=>$result]);
+}
+
 function rf_import_identity($request) {
     global $wpdb;
     $key=(string)$request->get_param('key');$kind=(string)$request->get_param('kind');

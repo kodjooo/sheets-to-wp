@@ -122,6 +122,17 @@ class RevisedIncompleteGenerationTests(unittest.TestCase):
         guard = patch("trilingual_import.reconcile_legacy_options")
         self.reconcile_options = guard.start()
         self.addCleanup(guard.stop)
+        # Сетевые проверки ID и блокировки листа проверяются отдельно.
+        from contextlib import nullcontext
+        for target, replacement in [
+            ('sheet_event.event_sheet', lambda *a, **k: nullcontext()),
+            ('legacy_import_safety.prepare_legacy', lambda config, index, row, following, write: [(index, row)]),
+            ('legacy_import_safety.ensure_legacy_english', lambda config, row, original, write: int(row.get('WP PRODUCT ID EN') or 202)),
+            ('legacy_import_safety.verify_legacy', lambda *a, **k: None),
+        ]:
+            patcher = patch(target, replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     @patch.object(main, "create_product_pt_primary", return_value=202)
     @patch.object(main, "sync_variations_by_ids", return_value={})
@@ -304,6 +315,17 @@ class SpanishPipelineTests(unittest.TestCase):
         guard = patch("trilingual_import.reconcile_legacy_options")
         self.reconcile_options = guard.start()
         self.addCleanup(guard.stop)
+        # Сетевые проверки ID и блокировки листа проверяются отдельно.
+        from contextlib import nullcontext
+        for target, replacement in [
+            ('sheet_event.event_sheet', lambda *a, **k: nullcontext()),
+            ('legacy_import_safety.prepare_legacy', lambda config, index, row, following, write: [(index, row)]),
+            ('legacy_import_safety.ensure_legacy_english', lambda config, row, original, write: int(row.get('WP PRODUCT ID EN') or 202)),
+            ('legacy_import_safety.verify_legacy', lambda *a, **k: None),
+        ]:
+            patcher = patch(target, replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def run_spanish(self, enabled="true", country="all"):
         from contextlib import ExitStack

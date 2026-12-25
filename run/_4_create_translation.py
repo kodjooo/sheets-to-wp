@@ -336,6 +336,11 @@ def create_or_update_product_pt(
         "event_faq_headline": "FAQ" if faq_items_en else "",
         "event_faq_items": faq_items_en
     }
+    from _3_create_product import format_date_ymd
+    for column, field in [('EVENT START DATE', 'event_date_start'), ('EVENT END DATE', 'event_date_end')]:
+        value = format_date_ymd(row.get(column, ''))
+        if value:
+            acf_fields[field] = value
     acf_fields = {k: v for k, v in acf_fields.items() if v not in ("", None, [])}
     if acf_fields:
         token = get_jwt_token()
