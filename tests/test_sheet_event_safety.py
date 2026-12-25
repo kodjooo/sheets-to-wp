@@ -14,11 +14,23 @@ class FakeSheet:
         self.values=[['QA','Revised (complete)','12',''],['','','20','']]
         self.metadata={'sheets':[{'properties':{'sheetId':7},'developerMetadata':[]}],'namedRanges':[]}
         self.writes=[]
-        self.client=SimpleNamespace(fetch_sheet_metadata=lambda sid:deepcopy(self.metadata),batch_update=self.batch,values_batch_update=self.write,values_batch_get=lambda *a,**k: {'valueRanges':[{'values':[self.headers]},{'values':self.values}]},request=lambda *a,**k: SimpleNamespace(json=lambda:{'matchedDeveloperMetadata':[{'developerMetadata':m} for m in deepcopy(self.metadata['sheets'][0]['developerMetadata'])]}))
+        self.notes={}
+        self.requests=[]
+        self.client=SimpleNamespace(fetch_sheet_metadata=self.fetch_metadata,batch_update=self.batch,values_batch_update=self.write,values_batch_get=lambda *a,**k: {'valueRanges':[{'values':[self.headers]},{'values':self.values}]},request=lambda *a,**k: SimpleNamespace(json=lambda:{'matchedDeveloperMetadata':[{'developerMetadata':m} for m in deepcopy(self.metadata['sheets'][0]['developerMetadata'])]}))
+    def fetch_metadata(self,sid,params=None):
+        if not params:return deepcopy(self.metadata)
+        import re
+        area=params['ranges'].split('!')[1]
+        a,b,end=re.fullmatch(r'([A-Z]+)(\d+):[A-Z]+(\d+)',area).groups()
+        col=0
+        for letter in a:col=col*26+ord(letter)-64
+        return {'sheets':[{'properties':{'sheetId':self.id},'data':[{'startRow':int(b)-1,'startColumn':col-1,
+            'rowData':[{'values':[{'note':self.notes.get((n,col-1),'')}]} for n in range(int(b),int(end)+1)]}]}]}
     def col_values(self,n):return [self.headers[n-1]] + [r[n-1] for r in self.values]
     def row_values(self,n):return self.headers if n==1 else self.values[n-2]
     def get(self,range):return self.values
     def batch(self,sid,body):
+        self.requests.extend(deepcopy(body['requests']))
         for item in body['requests']:
             if 'createDeveloperMetadata' in item:
                 self.metadata['sheets'][0]['developerMetadata'].append(deepcopy(item['createDeveloperMetadata']['developerMetadata']))
@@ -26,6 +38,13 @@ class FakeSheet:
                 r=deepcopy(item['addNamedRange']['namedRange']);r['namedRangeId']=r['name'];self.metadata['namedRanges'].append(r)
             if 'deleteNamedRange' in item:
                 self.metadata['namedRanges']=[r for r in self.metadata['namedRanges'] if r['namedRangeId']!=item['deleteNamedRange']['namedRangeId']]
+            if 'updateCells' in item:
+                change=item['updateCells'];start=change['start']
+                assert change['fields']=='note'
+                self.notes[start['rowIndex']+1,start['columnIndex']]=change['rows'][0]['values'][0]['note']
+            if 'updateDeveloperMetadata' in item:
+                change=item['updateDeveloperMetadata'];mid=change['dataFilters'][0]['developerMetadataLookup']['metadataId']
+                next(m for m in self.metadata['sheets'][0]['developerMetadata'] if m['metadataId']==mid)['metadataValue']=change['developerMetadata']['metadataValue']
     def write(self,sid,body):
         self.writes.append(body)
         for item in body['data']:
@@ -138,3 +157,99 @@ def test_implicit_zero_sheet_reuses_existing_row_uuid_on_repeat(tmp_path, monkey
         assert len(sheet.metadata['sheets'][0]['developerMetadata']) == count
     finally:
         second.close()
+
+
+def test_full_legacy_quota_does_not_create_more_metadata(tmp_path, monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'))
+    sheet=FakeSheet();original=sheet.batch
+    def capped(sid,body):
+        assert not any('createDeveloperMetadata' in item for item in body['requests'])
+        return original(sid,body)
+    sheet.client.batch_update=capped
+    sheet.notes[2,0]='Customer note: keep unchanged'
+    first=session(sheet)
+    try:
+        first.begin();key=first.event_rows[0][1]['_RF_ROW_UUID'];first.write(2,{'WP PRODUCT ID PT':88})
+    finally:first.close()
+    second=session(sheet)
+    try:
+        second.begin();assert second.event_rows[0][1]['_RF_ROW_UUID']==key
+        assert sheet.notes[2,0].startswith('Customer note: keep unchanged\n')
+        assert sheet.values[0][2:] == ['12',88]
+    finally:second.close()
+    assert not sheet.metadata['namedRanges']
+
+
+def test_legacy_identity_is_preserved_without_note_migration(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=ZeroGridSheet()
+    legacy={'metadataId':1,'metadataKey':'rf_import_row_uuid_v1','metadataValue':'b'*32,
+            'location':{'dimensionRange':{'dimension':'ROWS','startIndex':1,'endIndex':2}}}
+    sheet.metadata['sheets'][0]['developerMetadata']=[deepcopy(legacy)]
+    s=session(sheet)
+    try:
+        s.begin();assert s.event_rows[0][1]['_RF_ROW_UUID']=='b'*32
+        assert sheet.metadata['sheets'][0]['developerMetadata']==[legacy]
+        assert (2,0) not in sheet.notes
+    finally:s.close()
+
+
+def test_identity_note_can_restore_wordpress_uuid(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=FakeSheet();s=session(sheet)
+    try:
+        s.begin();s.set_row_uuid(2,'c'*32)
+        assert s.event_rows[0][1]['_RF_ROW_UUID']=='c'*32
+        from sheet_event import note_identity
+        assert note_identity(sheet.notes[2,0])=='c'*32
+        assert not sheet.metadata['sheets'][0]['developerMetadata']
+    finally:s.close()
+
+
+def test_changed_identity_note_is_rejected(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=FakeSheet();s=session(sheet)
+    try:
+        s.begin();sheet.notes[2,0]='[RaceFinder row identity v1: '+'d'*32+']'
+        with pytest.raises(ValueError,match='identity changed'):s.check(identities=True)
+    finally:s.close()
+
+
+def test_conflicting_note_does_not_override_legacy_uuid(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=FakeSheet();s=session(sheet)
+    sheet.metadata['sheets'][0]['developerMetadata']=[{'metadataId':1,'metadataKey':'rf_import_row_uuid_v1','metadataValue':'e'*32,
+        'location':{'dimensionRange':{'sheetId':7,'dimension':'ROWS','startIndex':1,'endIndex':2}}}]
+    sheet.notes[2,0]='[RaceFinder row identity v1: '+'f'*32+']'
+    try:
+        with pytest.raises(ValueError,match='conflicts'):s.begin()
+        assert not sheet.writes
+    finally:s.close()
+
+
+def test_child_notes_survive_repeat_without_new_metadata(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=FakeSheet()
+    sheet.headers.append('DISTANCE');sheet.values[0].append('10 km');sheet.values[1].append('5 km')
+    first=session(sheet)
+    try:
+        first.begin();keys=[r['_RF_ROW_UUID'] for _,r in first.event_rows]
+        assert len(keys)==2 and len(set(keys))==2
+    finally:first.close()
+    second=session(sheet)
+    try:
+        second.begin();assert [r['_RF_ROW_UUID'] for _,r in second.event_rows]==keys
+        assert not any('createDeveloperMetadata' in r for r in sheet.requests)
+    finally:second.close()
+
+
+def test_id_column_move_keeps_persistent_identity(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=FakeSheet();s=session(sheet)
+    try:
+        s.begin();key=s.event_rows[0][1]['_RF_ROW_UUID']
+        sheet.headers[0],sheet.headers[3]=sheet.headers[3],sheet.headers[0]
+        for row in sheet.values:row[0],row[3]=row[3],row[0]
+        sheet.notes={(n,3 if col==0 else 0 if col==3 else col):value for (n,col),value in sheet.notes.items()}
+        for named in sheet.metadata['namedRanges']:
+            grid=named['range'];col=grid.get('startColumnIndex',0)
+            if col in (0,3):grid.update(startColumnIndex=3-col,endColumnIndex=4-col)
+        s.check(identities=True);s.write(2,{'WP PRODUCT ID PT':88})
+        assert sheet.values[0][0]==88 and sheet.values[0][3]=='QA'
+        from sheet_event import note_identity
+        assert note_identity(sheet.notes[2,3])==key
+    finally:s.close()
