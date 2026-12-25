@@ -1,0 +1,460 @@
+{
+  "verified_at_utc": "2026-12-25T10:40:53.223951+00:00",
+  "code_change_commits": [
+    "da7ff2a",
+    "939b1d3",
+    "862a88b"
+  ],
+  "unit_tests_passed": 451,
+  "root_cause": "RACES developer metadata storage reached 29,998 of 30,000 characters; new permanent row UUIDs could not be created.",
+  "solution": "Preserve legacy identities; store new row identities in the existing ID-cell notes, with existing customer notes retained. No added columns or required business fields.",
+  "backups": [
+    "logs/quota-recovery-20261225T071517Z",
+    "/home/developer/racefinder-validation/quota-recovery-20261225"
+  ],
+  "sample": {
+    "event_id": 3351,
+    "product_ids": {
+      "pt": 99120,
+      "es": 99123,
+      "en": 99121
+    },
+    "variation_ids": {
+      "pt": [
+        99125,
+        99126,
+        99127,
+        99128,
+        99129
+      ],
+      "es": [
+        99135,
+        99136,
+        99137,
+        99138,
+        99139
+      ],
+      "en": [
+        99130,
+        99131,
+        99132,
+        99133,
+        99134
+      ]
+    },
+    "same_ids_prices_and_commissions_on_repeat": true
+  },
+  "partial_resume": {
+    "event_id": 3358,
+    "preserved_variation_ids": [
+      99223,
+      99224
+    ],
+    "reason": "Manual parallel WordPress writes caused a WPML database deadlock. Sequential retry recovered the same products and existing variants."
+  },
+  "swimrun": {
+    "event_ids": [
+      3391,
+      3392,
+      3393,
+      3394,
+      3395
+    ],
+    "source_columns_preserved": true,
+    "existing_category_ids": {
+      "en": 3610,
+      "pt": 3612,
+      "es": 15483
+    },
+    "resolution": "Legacy Swimming + Running maps to the existing Swimrun group only when the event title explicitly identifies Swimrun."
+  },
+  "google_sheets": {
+    "events": 34,
+    "draft_products": 102,
+    "variations": 357,
+    "unique_product_and_variant_ids": true,
+    "legacy_metadata_unchanged": 570,
+    "note_identities_in_selected_rows": 119,
+    "temporary_ranges": 0,
+    "nonselected_rows_with_changes": [],
+    "google_read_seconds": 3.06,
+    "allocated_cells": 1995259,
+    "data_rows": 10290,
+    "sample_repeat_verified": true
+  },
+  "wordpress": {
+    "events": 34,
+    "draft_products": 102,
+    "variants": 357,
+    "all_language_groups_verified": true,
+    "all_prices_commissions_schedules_and_ids_preserved": true,
+    "all_variant_attributes_preserved": true
+  },
+  "capacity": {
+    "allocated_cells": 1995259,
+    "official_cell_limit": 20000000,
+    "full_races_read_seconds_before": 2.55,
+    "full_races_read_seconds_after": 3.06,
+    "drive_file_bytes_after": "14086534",
+    "limits_source": "https://support.google.com/drive/answer/37603?hl=en"
+  },
+  "runtime": {
+    "run_on_startup": false,
+    "daily_schedule": "02:00 Europe/Moscow",
+    "environment_file_unchanged": true,
+    "dev_theme_and_monitoring_unchanged": true
+  },
+  "excluded_ids": {
+    "blank_status": [
+      3378
+    ],
+    "absent_from_id_column": [
+      3372,
+      3381,
+      3398,
+      3399
+    ]
+  },
+  "products": [
+    {
+      "event_id": 3351,
+      "product_ids": {
+        "pt": 99120,
+        "es": 99123,
+        "en": 99121
+      },
+      "variations_per_language": 5,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3352,
+      "product_ids": {
+        "pt": 99142,
+        "es": 99149,
+        "en": 99144
+      },
+      "variations_per_language": 4,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3353,
+      "product_ids": {
+        "pt": 99186,
+        "es": 99189,
+        "en": 99187
+      },
+      "variations_per_language": 4,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3354,
+      "product_ids": {
+        "pt": 99143,
+        "es": 99151,
+        "en": 99147
+      },
+      "variations_per_language": 3,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3355,
+      "product_ids": {
+        "pt": 99173,
+        "es": 99176,
+        "en": 99174
+      },
+      "variations_per_language": 3,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3356,
+      "product_ids": {
+        "pt": 99191,
+        "es": 99197,
+        "en": 99195
+      },
+      "variations_per_language": 4,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3357,
+      "product_ids": {
+        "pt": 99254,
+        "es": 99256,
+        "en": 99255
+      },
+      "variations_per_language": 5,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3358,
+      "product_ids": {
+        "pt": 99218,
+        "es": 99221,
+        "en": 99219
+      },
+      "variations_per_language": 3,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3359,
+      "product_ids": {
+        "pt": 99272,
+        "es": 99274,
+        "en": 99273
+      },
+      "variations_per_language": 3,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3361,
+      "product_ids": {
+        "pt": 99226,
+        "es": 99229,
+        "en": 99227
+      },
+      "variations_per_language": 4,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3373,
+      "product_ids": {
+        "pt": 99284,
+        "es": 99287,
+        "en": 99285
+      },
+      "variations_per_language": 3,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3374,
+      "product_ids": {
+        "pt": 99298,
+        "es": 99300,
+        "en": 99299
+      },
+      "variations_per_language": 4,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3375,
+      "product_ids": {
+        "pt": 99313,
+        "es": 99315,
+        "en": 99314
+      },
+      "variations_per_language": 3,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3376,
+      "product_ids": {
+        "pt": 99326,
+        "es": 99328,
+        "en": 99327
+      },
+      "variations_per_language": 9,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3377,
+      "product_ids": {
+        "pt": 99356,
+        "es": 99358,
+        "en": 99357
+      },
+      "variations_per_language": 5,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3379,
+      "product_ids": {
+        "pt": 99374,
+        "es": 99376,
+        "en": 99375
+      },
+      "variations_per_language": 4,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3380,
+      "product_ids": {
+        "pt": 99389,
+        "es": 99392,
+        "en": 99390
+      },
+      "variations_per_language": 6,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3382,
+      "product_ids": {
+        "pt": 99411,
+        "es": 99413,
+        "en": 99412
+      },
+      "variations_per_language": 1,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3383,
+      "product_ids": {
+        "pt": 99417,
+        "es": 99420,
+        "en": 99418
+      },
+      "variations_per_language": 2,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3384,
+      "product_ids": {
+        "pt": 99428,
+        "es": 99430,
+        "en": 99429
+      },
+      "variations_per_language": 1,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3385,
+      "product_ids": {
+        "pt": 99434,
+        "es": 99437,
+        "en": 99435
+      },
+      "variations_per_language": 1,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3386,
+      "product_ids": {
+        "pt": 99442,
+        "es": 99444,
+        "en": 99443
+      },
+      "variations_per_language": 1,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3387,
+      "product_ids": {
+        "pt": 99448,
+        "es": 99450,
+        "en": 99449
+      },
+      "variations_per_language": 3,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3388,
+      "product_ids": {
+        "pt": 99460,
+        "es": 99462,
+        "en": 99461
+      },
+      "variations_per_language": 2,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3389,
+      "product_ids": {
+        "pt": 99469,
+        "es": 99471,
+        "en": 99470
+      },
+      "variations_per_language": 2,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3390,
+      "product_ids": {
+        "pt": 99478,
+        "es": 99480,
+        "en": 99479
+      },
+      "variations_per_language": 4,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3391,
+      "product_ids": {
+        "pt": 99493,
+        "es": 99495,
+        "en": 99494
+      },
+      "variations_per_language": 4,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3392,
+      "product_ids": {
+        "pt": 99508,
+        "es": 99510,
+        "en": 99509
+      },
+      "variations_per_language": 3,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3393,
+      "product_ids": {
+        "pt": 99520,
+        "es": 99522,
+        "en": 99521
+      },
+      "variations_per_language": 3,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3394,
+      "product_ids": {
+        "pt": 99532,
+        "es": 99534,
+        "en": 99533
+      },
+      "variations_per_language": 2,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3395,
+      "product_ids": {
+        "pt": 99541,
+        "es": 99543,
+        "en": 99542
+      },
+      "variations_per_language": 3,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3396,
+      "product_ids": {
+        "pt": 99553,
+        "es": 99555,
+        "en": 99554
+      },
+      "variations_per_language": 5,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3397,
+      "product_ids": {
+        "pt": 99571,
+        "es": 99573,
+        "en": 99572
+      },
+      "variations_per_language": 7,
+      "google_ids_verified": true
+    },
+    {
+      "event_id": 3400,
+      "product_ids": {
+        "pt": 99595,
+        "es": 99598,
+        "en": 99596
+      },
+      "variations_per_language": 3,
+      "google_ids_verified": true
+    }
+  ]
+}
