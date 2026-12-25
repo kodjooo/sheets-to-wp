@@ -37,6 +37,43 @@ def test_wrong_parent_and_ambiguous_categories_are_not_guessed():
     with pytest.raises(ValueError):catalog.select_category(records()+[node(99,'Ultra Marathons','en',17,{'en':99})],'Running','Ultra marathon',ROOTS)
 
 
+@pytest.mark.parametrize('title',['Tróia Swimrun 2027','Lagoa SWIM-RUN 2027'])
+def test_legacy_swimming_running_uses_explicit_swimrun_title(title):
+    roots={'en':48,'pt':141,'es':15051};group={'en':3610,'pt':3612,'es':15483}
+    data=[node(3610,'Swimrun','en',48,group),node(49,'Aquathlon','en',48,{'en':49})]
+    chosen,names=catalog.select_category(data,'Duathlon','Swimming + Running',roots,event_title=title)
+    assert chosen['id']==3610 and names is None
+
+
+@pytest.mark.parametrize('title',['Aquathlon Algarve 2027','Swimming and Running 2027','Swimrunner 2027'])
+def test_generic_swimming_running_does_not_guess_swimrun(title):
+    data=[node(3610,'Swimrun','en',48,{'en':3610}),node(49,'Aquathlon','en',48,{'en':49})]
+    with pytest.raises(ValueError):
+        catalog.select_category(data,'Duathlon','Swimming + Running',{'en':48},event_title=title)
+
+
+def test_explicit_swimrun_does_not_fall_back_to_aquathlon():
+    with pytest.raises(ValueError):
+        catalog.select_category([node(49,'Aquathlon','en',48,{'en':49})],
+            'Duathlon','Swimming + Running',{'en':48},event_title='Tróia Swimrun 2027')
+
+
+def test_swimrun_resolver_keeps_source_cells_and_existing_translations(monkeypatch):
+    import _3_create_product as products
+    roots={'en':48,'pt':141,'es':15051};ids={'en':3610,'pt':3612,'es':15483}
+    data=[node(i,'Duathlon' if l=='en' else 'Duatlo',l,0,roots) for l,i in roots.items()]
+    data.extend(node(i,'Swimrun',l,roots[l],ids) for l,i in ids.items())
+    monkeypatch.setattr(products,'get_jwt_token',lambda:'jwt')
+    monkeypatch.setenv('CATEGORY_ROOT_MAP_JSON',json.dumps({'Duathlon':{l+'_parent_id':i for l,i in roots.items()}}))
+    get=Mock();get.json.return_value=data;monkeypatch.setattr(catalog.requests,'get',Mock(return_value=get))
+    response=Mock();response.json.return_value={'trid':99439,'categories':{l:{'id':i,'lang':l,'parent':roots[l]} for l,i in ids.items()}}
+    post=Mock(return_value=response);monkeypatch.setattr(catalog.requests,'post',post)
+    row={'RACE NAME':'Tróia Swimrun 2027','CATEGORY':'Duathlon','SUBCATEGORY':'Swimming + Running'};before=dict(row)
+    plan=catalog.resolve_categories({'wp_url':'https://example.test'},row,[(2,row)])
+    assert row==before and plan['ids']=={l:[roots[l],ids[l]] for l in roots}
+    assert post.call_args.kwargs['json']['names']==dict.fromkeys(roots,'Swimrun')
+
+
 def test_all_variation_categories_and_comma_separated_subcategories_preserved():
     row={'CATEGORY':'Running','SUBCATEGORY':'Ultra marathon'}
     block=[(2,row),(3,{'CATEGORY':'Running','SUBCATEGORY':'Trail Run, Walking'}),(4,{'CATEGORY':'Cycling','SUBCATEGORY':'MTB'})]

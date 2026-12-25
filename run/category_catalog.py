@@ -37,9 +37,14 @@ def vocabulary(parent, child):
     return None, {norm(child)}
 
 
-def select_category(catalog, parent, child, roots):
+def select_category(catalog, parent, child, roots, *, event_title=''):
     labels, aliases = vocabulary(parent, child)
     preferred = norm(labels['en'] if labels else child)
+    # Старое общее название разрешаем только при явно указанном виде спорта.
+    if (norm(parent) == 'duathlon' and norm(child) == 'swimmingrunning'
+            and re.search(r'\bswim[\s-]*run\b', str(event_title), re.I)):
+        preferred = norm('Swimrun')
+        aliases = {preferred}
     candidates = [c for c in catalog if c.get('lang') in roots
                   and int(c.get('parent') or 0) == int(roots[c['lang']])
                   and norm(c.get('name')) in aliases]
@@ -96,7 +101,8 @@ def resolve_categories(config, row, block):
             if rid not in ids[lang]:ids[lang].append(rid)
         root_groups[norm(parent)] = roots
         if not child:continue
-        source, names = select_category(catalog, parent, child, roots)
+        event_title = ' '.join(str(row.get(key) or '') for key in ('RACE NAME', 'RACE NAME (PT)', 'RACE NAME (ES)'))
+        source, names = select_category(catalog, parent, child, roots, event_title=event_title)
         translations = source.get('translations') or {}
         # Не переводим заново уже существующие названия справочника.
         names = names or {lang: next((c['name'] for c in catalog if int(c['id']) == int(translations.get(lang) or (source['id'] if source['lang'] == lang else 0))), '') for lang in ids}
