@@ -253,3 +253,26 @@ def test_id_column_move_keeps_persistent_identity(tmp_path,monkeypatch):
         from sheet_event import note_identity
         assert note_identity(sheet.notes[2,3])==key
     finally:s.close()
+
+
+def test_copied_child_identity_is_rejected_before_any_write(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=FakeSheet()
+    sheet.headers.append('DISTANCE');sheet.values[0].append('10 km');sheet.values[1].append('10 km')
+    marker='[RaceFinder row identity v1: '+'a'*32+']'
+    sheet.notes[2,0]=marker;sheet.notes[3,0]=marker;s=session(sheet)
+    try:
+        with pytest.raises(ValueError,match='Duplicate spreadsheet row identities'):s.begin()
+        assert not sheet.requests and not sheet.writes
+        assert sheet.notes[2,0]==sheet.notes[3,0]==marker
+    finally:s.close()
+
+
+def test_restored_identity_cannot_merge_two_variant_rows(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=FakeSheet()
+    sheet.headers.append('DISTANCE');sheet.values[0].append('10 km');sheet.values[1].append('10 km');s=session(sheet)
+    try:
+        s.begin();notes=deepcopy(sheet.notes);count=len(sheet.requests)
+        with pytest.raises(ValueError,match='belongs to another event row'):
+            s.set_row_uuid(3,s.event_rows[0][1]['_RF_ROW_UUID'])
+        assert sheet.notes==notes and len(sheet.requests)==count
+    finally:s.close()

@@ -197,6 +197,9 @@ class EventSheet:
                     if n in row_keys:
                         raise ValueError('Multiple import row identities exist; administrator review is required')
                     row_keys[n] = item['metadataValue']
+        event_keys = [row_keys[n] for n in self.event_indices if n in row_keys]
+        if len(event_keys) != len(set(event_keys)):
+            raise ValueError('Duplicate spreadsheet row identities; copied ID notes must be reviewed')
         event_id = self.expected[self.index].get('ID')
         if event_id:
             ids = retry_sheet(lambda: self.sheet.col_values(self.headers.index('ID') + 1))
@@ -281,6 +284,8 @@ class EventSheet:
 
     def set_row_uuid(self, n, value):
         self.check()
+        if any(number != n and row.get('_RF_ROW_UUID') == value for number, row in self.event_rows):
+            raise ValueError('WordPress row identity belongs to another event row')
         metadata = self._metadata(identities=True)
         anchors = {r['name']: r['range'] for r in metadata.get('namedRanges', [])}
         live_row = anchors[self.names[n, 'ID']]['startRowIndex']
