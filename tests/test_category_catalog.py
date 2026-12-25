@@ -156,3 +156,85 @@ def test_trilingual_update_keeps_variable_type_without_changing_status(monkeypat
     assert ('type' in payload)==force_variable
     if force_variable:assert payload['type']=='variable'
     assert 'status' not in payload
+
+
+def test_missing_category_uses_legacy_creation_then_links_languages_and_retries(monkeypatch):
+    import _3_create_product as products
+    roots={'en':48,'pt':141,'es':15051};ids={'en':901,'pt':902,'es':903}
+    data=[node(i,'Duathlon' if l=='en' else 'Duatlo',l,0,roots) for l,i in roots.items()]
+    # Одноимённая категория другого вида спорта не должна переиспользоваться.
+    data.append(node(31,'Super Sprint','en',99,{'en':31}))
+    created=[];translated=[];posts=[]
+    monkeypatch.setattr(products,'get_jwt_token',lambda:'jwt')
+    monkeypatch.setenv('CATEGORY_ROOT_MAP_JSON',json.dumps({'Duathlon':{l+'_parent_id':i for l,i in roots.items()}}))
+    def translate(name,target_lang):
+        translated.append(target_lang);return name
+    monkeypatch.setattr(products,'_translate_category_name_to_pt',translate)
+    def create(name,parent_id,lang):
+        assert (name,parent_id,lang)==('Super Sprint',48,'en')
+        created.append(name);data.append(node(901,name,'en',48,{'en':901}));return 901
+    monkeypatch.setattr(products,'get_category_id_by_name',create)
+    def get(*args,**kwargs):
+        response=Mock();response.json.return_value=list(data);return response
+    monkeypatch.setattr(catalog.requests,'get',get)
+    def post(*args,**kwargs):
+        payload=kwargs['json'];assert payload['source_id']==901
+        posts.append(payload)
+        for lang,i in ids.items():
+            record=node(i,'Super Sprint',lang,roots[lang],ids)
+            data[:]=[c for c in data if c['id']!=i]+[record]
+        response=Mock();response.json.return_value={'trid':999,'categories':{l:next(c for c in data if c['id']==i) for l,i in ids.items()}}
+        return response
+    monkeypatch.setattr(catalog.requests,'post',post)
+    row={'CATEGORY':'Duathlon','SUBCATEGORY':'Super Sprint'};before=dict(row)
+    first=catalog.resolve_categories({'wp_url':'https://example.test'},row,[(2,row)])
+    second=catalog.resolve_categories({'wp_url':'https://example.test'},row,[(2,row)])
+    assert first['ids']==second['ids']=={l:[roots[l],ids[l]] for l in roots}
+    assert len(created)==1 and translated==['pt','es'] and len(data)==7
+    assert row==before and len(posts)==2
+
+
+def test_ambiguous_category_never_calls_legacy_creator(monkeypatch):
+    import _3_create_product as products
+    monkeypatch.setattr(products,'get_jwt_token',lambda:'jwt')
+    creator=Mock();monkeypatch.setattr(products,'get_category_id_by_name',creator)
+    monkeypatch.setenv('CATEGORY_ROOT_MAP_JSON',json.dumps({'Running':{l+'_parent_id':i for l,i in ROOTS.items()}}))
+    response=Mock();response.json.return_value=records()+[node(999,'Ultra Marathons','en',17,{'en':999})]
+    monkeypatch.setattr(catalog.requests,'get',Mock(return_value=response))
+    post=Mock();monkeypatch.setattr(catalog.requests,'post',post)
+    row={'CATEGORY':'Running','SUBCATEGORY':'Ultra Marathon'}
+    with pytest.raises(ValueError,match='Неоднозначная'):
+        catalog.resolve_categories({'wp_url':'https://example.test'},row,[(2,row)])
+    creator.assert_not_called();post.assert_not_called()
+
+
+def test_creation_rejects_wrong_language_or_parent_returned_by_legacy_api(monkeypatch):
+    import _3_create_product as products
+    monkeypatch.setattr(products,'get_jwt_token',lambda:'jwt')
+    monkeypatch.setattr(products,'get_category_id_by_name',Mock(return_value=999))
+    monkeypatch.setattr(products,'_translate_category_name_to_pt',lambda name,target_lang:name)
+    monkeypatch.setenv('CATEGORY_ROOT_MAP_JSON',json.dumps({'Running':{l+'_parent_id':i for l,i in ROOTS.items()}}))
+    before=Mock();before.json.return_value=records()
+    after=Mock();after.json.return_value=records()+[node(999,'New race type','pt',129,{'pt':999})]
+    monkeypatch.setattr(catalog.requests,'get',Mock(side_effect=[before,after]))
+    post=Mock();monkeypatch.setattr(catalog.requests,'post',post)
+    row={'CATEGORY':'Running','SUBCATEGORY':'New race type'}
+    with pytest.raises(ValueError,match='не подтверждена'):
+        catalog.resolve_categories({'wp_url':'https://example.test'},row,[(2,row)])
+    post.assert_not_called()
+
+
+def test_retry_after_source_creation_resumes_same_english_group(monkeypatch):
+    import _3_create_product as products
+    monkeypatch.setattr(products,'get_jwt_token',lambda:'jwt')
+    creator=Mock();monkeypatch.setattr(products,'get_category_id_by_name',creator)
+    monkeypatch.setattr(products,'_translate_category_name_to_pt',lambda name,target_lang:name)
+    monkeypatch.setenv('CATEGORY_ROOT_MAP_JSON',json.dumps({'Running':{l+'_parent_id':i for l,i in ROOTS.items()}}))
+    response=Mock();response.json.return_value=records()+[node(999,'New race type','en',17,{'en':999})]
+    monkeypatch.setattr(catalog.requests,'get',Mock(return_value=response))
+    result=Mock();result.json.return_value={'trid':999,'categories':{l:node(i,'New race type',l,ROOTS[l],{'en':999,'pt':1000,'es':1001}) for l,i in {'en':999,'pt':1000,'es':1001}.items()}}
+    post=Mock(return_value=result);monkeypatch.setattr(catalog.requests,'post',post)
+    row={'CATEGORY':'Running','SUBCATEGORY':'New race type'}
+    catalog.resolve_categories({'wp_url':'https://example.test'},row,[(2,row)])
+    creator.assert_not_called()
+    assert post.call_args.kwargs['json']['source_id']==999

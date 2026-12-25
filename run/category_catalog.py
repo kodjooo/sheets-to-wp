@@ -1,4 +1,4 @@
-"""Категории из таблицы сопоставляются со справочником, а не создаются по написанию."""
+"""Существующие группы переиспользуются, отсутствующие создаются под нужным родителем."""
 import re
 import unicodedata
 import requests
@@ -37,6 +37,14 @@ def vocabulary(parent, child):
     return None, {norm(child)}
 
 
+class CategoryNotFound(ValueError):
+    """Отсутствие категории отличается от неоднозначного справочника."""
+
+    def __init__(self, parent, child, names=None):
+        super().__init__(f'Категория {parent} → {child}: нет соответствия в справочнике сайта')
+        self.names = names
+
+
 def select_category(catalog, parent, child, roots, *, event_title=''):
     labels, aliases = vocabulary(parent, child)
     preferred = norm(labels['en'] if labels else child)
@@ -62,6 +70,8 @@ def select_category(catalog, parent, child, roots, *, event_title=''):
             groups[matches[0]]['ids'].update(ids)
         else:
             groups[int(c['id'])] = {'ids': ids, 'source': c}
+    if not groups:
+        raise CategoryNotFound(parent, child, dict.fromkeys(('en', 'pt', 'es'), 'Swimrun') if preferred == norm('Swimrun') else labels)
     if len(groups) != 1:
         raise ValueError(f'Категория {parent} → {child}: нет однозначного соответствия в справочнике сайта')
     return next(iter(groups.values()))['source'], labels
@@ -73,7 +83,7 @@ def category_pairs(row, block):
 
 def resolve_categories(config, row, block):
     import json, os
-    from _3_create_product import get_jwt_token
+    from _3_create_product import get_jwt_token, get_category_id_by_name, _translate_category_name_to_pt
     roots_config = {norm(k): v for k, v in json.loads(os.getenv('CATEGORY_ROOT_MAP_JSON', '{}')).items()}
     token = get_jwt_token()
     response = requests.get(config['wp_url'].rstrip('/') + '/wp-json/custom-api/v1/import-category-catalog/',
@@ -102,10 +112,34 @@ def resolve_categories(config, row, block):
         root_groups[norm(parent)] = roots
         if not child:continue
         event_title = ' '.join(str(row.get(key) or '') for key in ('RACE NAME', 'RACE NAME (PT)', 'RACE NAME (ES)'))
-        source, names = select_category(catalog, parent, child, roots, event_title=event_title)
+        try:
+            source, names = select_category(catalog, parent, child, roots, event_title=event_title)
+        except CategoryNotFound as missing:
+            # Старый механизм создаёт только исходную EN-категорию под точным родителем.
+            # Алиасы и существующие группы проверены выше; неоднозначность сюда не попадает.
+            names = missing.names or {'en': str(child).strip()}
+            for lang in ('pt', 'es'):
+                if not names.get(lang):
+                    names[lang] = _translate_category_name_to_pt(names['en'], target_lang=lang)
+            source_id = get_category_id_by_name(names['en'], parent_id=roots['en'], lang='en')
+            refreshed = requests.get(config['wp_url'].rstrip('/') + '/wp-json/custom-api/v1/import-category-catalog/',
+                headers={'Authorization': 'Bearer ' + token}, timeout=45)
+            refreshed.raise_for_status()
+            catalog = refreshed.json()
+            matches = [c for c in catalog if int(c['id']) == int(source_id)
+                       and c.get('lang') == 'en' and int(c.get('parent') or 0) == roots['en']
+                       and norm(c.get('name')) == norm(names['en'])]
+            if len(matches) != 1:
+                raise ValueError('Созданная подкатегория не подтверждена в нужном языке и родителе')
+            source = matches[0]
         translations = source.get('translations') or {}
         # Не переводим заново уже существующие названия справочника.
         names = names or {lang: next((c['name'] for c in catalog if int(c['id']) == int(translations.get(lang) or (source['id'] if source['lang'] == lang else 0))), '') for lang in ids}
+        # После обрыва между созданием EN и связкой языков продолжаем ту же группу.
+        if names.get('en'):
+            for lang in ('pt', 'es'):
+                if not names.get(lang):
+                    names[lang] = _translate_category_name_to_pt(names['en'], target_lang=lang)
         if any(not names.get(lang) for lang in ids):
             raise ValueError(f'Нет утверждённого перевода категории {parent} → {child}')
         response = requests.post(config['wp_url'].rstrip('/') + '/wp-json/custom-api/v1/ensure-import-category-group/',
@@ -121,6 +155,10 @@ def resolve_categories(config, row, block):
                 raise ValueError('WordPress не подтвердил язык/родителя категории ' + lang)
             if c['id'] not in ids[lang]:ids[lang].append(c['id'])
         groups.append(group)
+        for lang, category in group['categories'].items():
+            record = dict(category, translations={l: c['id'] for l, c in group['categories'].items()})
+            record.setdefault('name', names[lang])
+            catalog = [c for c in catalog if int(c['id']) != int(record['id'])] + [record]
     return {'ids': ids, 'groups': groups, 'roots': list(root_groups.values())}
 
 
