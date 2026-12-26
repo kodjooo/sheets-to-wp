@@ -13,6 +13,7 @@ from import_identity import identity_key
 
 ACTIVE = ContextVar('sheet_event', default=None)
 ROW_KEY = 'rf_import_row_uuid_v1'
+ROW_COLUMN = 'IMPORT ROW UUID'
 NOTE_PREFIX = '[RaceFinder row identity v1: '
 NOTE_KEY = re.compile(r'^\[RaceFinder row identity v1: ([a-f0-9]{32})\]$', re.MULTILINE)
 
@@ -31,6 +32,26 @@ def identity_note(note, key):
     note_identity(note)
     marker = NOTE_PREFIX + key + ']'
     return NOTE_KEY.sub(lambda _: marker, note) if NOTE_KEY.search(note) else note + ('\n' if note else '') + marker
+
+
+def column_identity(value):
+    text = str(value or '').strip()
+    if text and not re.fullmatch(r'[a-f0-9]{32}', text):
+        raise ValueError('Spreadsheet row identity column is damaged')
+    return text or None
+
+
+def without_identity_note(note):
+    note_identity(note)
+    match = NOTE_KEY.search(note or '')
+    if not match:
+        return note or ''
+    start, end = match.span()
+    if end < len(note) and note[end] == '\n':
+        end += 1
+    elif start and note[start - 1] == '\n':
+        start -= 1
+    return note[:start] + note[end:]
 
 
 def column_letters(index):
@@ -90,6 +111,8 @@ class EventSheet:
         self.expected = {n: {h: canonical(r.get(h)) for h in self.headers} for n, r in self.rows}
         self.names = {}
         self.identity_notes = {}
+        self.identity_values = {}
+        self.identity_column = self.headers.index(ROW_COLUMN) if ROW_COLUMN in self.headers else None
         self.note_column = self.headers.index('ID')
         event_id = canonical(row.get('ID'))
         self.parent_uuid = None
@@ -111,8 +134,8 @@ class EventSheet:
         for sheet in metadata['sheets']:
             sid = sheet['properties']['sheetId']
             sheet['developerMetadata'] = [item for item in items if item.get('location', {}).get('dimensionRange', {}).get('sheetId', 0) == sid]
-        # Старые UUID остаются на месте; новые читаются из примечаний ячеек ID.
-        # Примечания не расходуют отдельную квоту developerMetadata.
+        # Читаем старые UUID без изменения; при наличии служебной колонки она проверяется ниже.
+        # Примечания остаются только для совместимости ещё не перенесённых листов.
         anchors = {r['name']: r['range'] for r in metadata.get('namedRanges', [])}
         grids = [anchors[self.names[n, 'ID']] for n, _ in self.rows
                  if self.names.get((n, 'ID')) in anchors]
@@ -150,7 +173,60 @@ class EventSheet:
                             '_note_identity': True, 'location': {'dimensionRange': {
                                 'sheetId': self.sheet.id, 'dimension': 'ROWS',
                                 'startIndex': number - 1, 'endIndex': number}}})
+        self.identity_values = {}
+        if ROW_COLUMN in self.headers:
+            # Читаем заголовок заново: технический столбец тоже можно переносить.
+            live_headers = retry_sheet(lambda: self.sheet.row_values(1))
+            if live_headers.count(ROW_COLUMN) != 1:
+                raise ValueError('Spreadsheet row identity column is missing or duplicated')
+            self.identity_column = live_headers.index(ROW_COLUMN)
+            col = column_letters(self.identity_column)
+            area = "'" + self.sheet.title.replace("'", "''") + "'!" + col + str(min(numbers)) + ':' + col + str(max(numbers))
+            cells = retry_sheet(lambda: self.sheet.client.fetch_sheet_metadata(self.sheet.spreadsheet_id, params={
+                'ranges': area, 'includeGridData': True,
+                'fields': 'sheets(properties(sheetId),data(startRow,startColumn,rowData(values(userEnteredValue))))'}))
+            for sheet in cells.get('sheets', []):
+                if sheet.get('properties', {}).get('sheetId', 0) != self.sheet.id:
+                    continue
+                for grid in sheet.get('data', []):
+                    for offset, row in enumerate(grid.get('rowData', [])):
+                        number = grid.get('startRow', 0) + offset + 1
+                        values = row.get('values', [])
+                        raw = values[0].get('userEnteredValue', {}) if values else {}
+                        if 'formulaValue' in raw or 'numberValue' in raw or 'boolValue' in raw:
+                            raise ValueError('Spreadsheet row identity must be plain text')
+                        key = column_identity(raw.get('stringValue', ''))
+                        self.identity_values[number] = key
+                        if not key:
+                            continue
+                        old = [m for m in own['developerMetadata']
+                               if m.get('location', {}).get('dimensionRange', {}).get('startIndex') == number - 1]
+                        if old:
+                            if len(old) != 1 or old[0].get('metadataValue') != key:
+                                raise ValueError('Spreadsheet row identity column conflicts with the previous identity')
+                            old[0]['_column_identity'] = True
+                        else:
+                            own['developerMetadata'].append({'metadataKey': ROW_KEY, 'metadataValue': key,
+                                '_column_identity': True, 'location': {'dimensionRange': {
+                                    'sheetId': self.sheet.id, 'dimension': 'ROWS',
+                                    'startIndex': number - 1, 'endIndex': number}}})
         return metadata
+
+    def _identity_request(self, number, key):
+        if not column_identity(key):
+            raise ValueError('Invalid spreadsheet row identity')
+        if self.identity_column is None:
+            return self._note_request(number, key)
+        return {'updateCells': {'start': {'sheetId': self.sheet.id,
+            'rowIndex': number - 1, 'columnIndex': self.identity_column},
+            'rows': [{'values': [{'userEnteredValue': {'stringValue': key}}]}],
+            'fields': 'userEnteredValue'}}
+
+    def _clear_note_request(self, number):
+        return {'updateCells': {'start': {'sheetId': self.sheet.id,
+            'rowIndex': number - 1, 'columnIndex': self.note_column},
+            'rows': [{'values': [{'note': without_identity_note(self.identity_notes.get(number, ''))}]}],
+            'fields': 'note'}}
 
     def _note_request(self, number, key):
         return {'updateCells': {'start': {'sheetId': self.sheet.id,
@@ -211,8 +287,17 @@ class EventSheet:
             requests.append({'appendDimension': {'sheetId': self.sheet.id, 'dimension': 'ROWS', 'length': needed}})
         for n, row in self.rows:
             key = row_keys.get(n) or (self.parent_uuid if n == self.index and self.parent_uuid else uuid.uuid4().hex)
-            if n in self.event_indices and n not in row_keys:
-                requests.append(self._note_request(n, key))
+            if n in self.event_indices:
+                if self.identity_column is not None:
+                    if self.identity_values.get(n) != key:
+                        requests.append(self._identity_request(n, key))
+                    self.expected[n][ROW_COLUMN] = canonical(key)
+                    row[ROW_COLUMN] = key
+                    if note_identity(self.identity_notes.get(n, '')):
+                        requests.append(self._clear_note_request(n))
+                elif n not in row_keys:
+                    # Совместимость с ещё не перенесёнными рабочими листами.
+                    requests.append(self._note_request(n, key))
             if n in self.event_indices:
                 row['_RF_ROW_UUID'] = key
                 row['_RF_IMPORT_SCOPE'] = self.scope
@@ -294,10 +379,16 @@ class EventSheet:
         if len(items) != 1:
             raise ValueError('Spreadsheet row identity cannot be verified')
         requests = []
-        if not items[0].get('_note_identity'):
+        if items[0].get('metadataId') is not None:
             requests.append({'updateDeveloperMetadata': {'dataFilters': [{'developerMetadataLookup': {'metadataId': items[0]['metadataId']}}],
                 'developerMetadata': {'metadataValue': value}, 'fields': 'metadataValue'}})
-        if items[0].get('_note_identity') or note_identity(self.identity_notes.get(live_row + 1, '')):
+        if self.identity_column is not None:
+            requests.append(self._identity_request(live_row + 1, value))
+            self.expected[n][ROW_COLUMN] = canonical(value)
+            next(row for number, row in self.event_rows if number == n)[ROW_COLUMN] = value
+            if note_identity(self.identity_notes.get(live_row + 1, '')):
+                requests.append(self._clear_note_request(live_row + 1))
+        elif items[0].get('_note_identity') or note_identity(self.identity_notes.get(live_row + 1, '')):
             requests.append(self._note_request(live_row + 1, value))
         self._batch(requests)
         next(row for number, row in self.event_rows if number == n)['_RF_ROW_UUID'] = value

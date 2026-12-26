@@ -25,7 +25,7 @@ class FakeSheet:
         col=0
         for letter in a:col=col*26+ord(letter)-64
         return {'sheets':[{'properties':{'sheetId':self.id},'data':[{'startRow':int(b)-1,'startColumn':col-1,
-            'rowData':[{'values':[{'note':self.notes.get((n,col-1),'')}]} for n in range(int(b),int(end)+1)]}]}]}
+            'rowData':[{'values':[dict(note=self.notes.get((n,col-1),''), **({'userEnteredValue':{'stringValue':str(self.values[n-2][col-1])}} if 0<=n-2<len(self.values) and col<=len(self.values[n-2]) and self.values[n-2][col-1]!='' else {}))]} for n in range(int(b),int(end)+1)]}]}]}
     def col_values(self,n):return [self.headers[n-1]] + [r[n-1] for r in self.values]
     def row_values(self,n):return self.headers if n==1 else self.values[n-2]
     def get(self,range):return self.values
@@ -40,8 +40,12 @@ class FakeSheet:
                 self.metadata['namedRanges']=[r for r in self.metadata['namedRanges'] if r['namedRangeId']!=item['deleteNamedRange']['namedRangeId']]
             if 'updateCells' in item:
                 change=item['updateCells'];start=change['start']
-                assert change['fields']=='note'
-                self.notes[start['rowIndex']+1,start['columnIndex']]=change['rows'][0]['values'][0]['note']
+                cell=change['rows'][0]['values'][0]
+                if change['fields']=='note':
+                    self.notes[start['rowIndex']+1,start['columnIndex']]=cell['note']
+                else:
+                    assert change['fields']=='userEnteredValue'
+                    self.values[start['rowIndex']-1][start['columnIndex']]=cell['userEnteredValue']['stringValue']
             if 'updateDeveloperMetadata' in item:
                 change=item['updateDeveloperMetadata'];mid=change['dataFilters'][0]['developerMetadataLookup']['metadataId']
                 next(m for m in self.metadata['sheets'][0]['developerMetadata'] if m['metadataId']==mid)['metadataValue']=change['developerMetadata']['metadataValue']
@@ -276,3 +280,112 @@ def test_restored_identity_cannot_merge_two_variant_rows(tmp_path,monkeypatch):
             s.set_row_uuid(3,s.event_rows[0][1]['_RF_ROW_UUID'])
         assert sheet.notes==notes and len(sheet.requests)==count
     finally:s.close()
+
+
+def column_sheet():
+    from sheet_event import ROW_COLUMN
+    sheet=FakeSheet();sheet.headers.extend(['DISTANCE',ROW_COLUMN])
+    sheet.values[0].extend(['10 km','']);sheet.values[1].extend(['5 km',''])
+    return sheet
+
+
+def test_column_storage_keeps_ids_on_repeat_without_notes(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=column_sheet();first=session(sheet)
+    try:
+        first.begin();keys=[r['_RF_ROW_UUID'] for _,r in first.event_rows]
+        assert [r[-1] for r in sheet.values]==keys
+        first.write(2,{'WP PRODUCT ID PT':88})
+    finally:first.close()
+    second=session(sheet)
+    try:
+        second.begin();assert [r['_RF_ROW_UUID'] for _,r in second.event_rows]==keys
+        assert not any(sheet.notes.values())
+        assert not any('createDeveloperMetadata' in r for r in sheet.requests)
+    finally:second.close()
+
+
+def test_note_migrates_atomically_to_column_and_keeps_customer_text(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=column_sheet();key='b'*32
+    sheet.notes[2,0]='Customer note\n[RaceFinder row identity v1: '+key+']';s=session(sheet)
+    try:
+        s.begin();assert sheet.values[0][-1]==key and sheet.notes[2,0]=='Customer note'
+        assert s.event_rows[0][1]['_RF_ROW_UUID']==key
+    finally:s.close()
+
+
+def test_legacy_metadata_copied_to_column_without_replacing_id(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=column_sheet();key='c'*32
+    legacy={'metadataId':1,'metadataKey':'rf_import_row_uuid_v1','metadataValue':key,
+            'location':{'dimensionRange':{'sheetId':7,'dimension':'ROWS','startIndex':1,'endIndex':2}}}
+    sheet.metadata['sheets'][0]['developerMetadata']=[deepcopy(legacy)];s=session(sheet)
+    try:
+        s.begin();assert sheet.values[0][-1]==key
+        assert sheet.metadata['sheets'][0]['developerMetadata']==[legacy]
+    finally:s.close()
+
+
+@pytest.mark.parametrize('storage',['note','metadata'])
+def test_conflicting_column_never_overrides_existing_identity(tmp_path,monkeypatch,storage):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=column_sheet();sheet.values[0][-1]='a'*32
+    if storage=='note':sheet.notes[2,0]='[RaceFinder row identity v1: '+'b'*32+']'
+    else:sheet.metadata['sheets'][0]['developerMetadata']=[{'metadataId':1,'metadataKey':'rf_import_row_uuid_v1','metadataValue':'b'*32,'location':{'dimensionRange':{'sheetId':7,'dimension':'ROWS','startIndex':1,'endIndex':2}}}]
+    s=session(sheet)
+    try:
+        with pytest.raises(ValueError,match='conflicts'):s.begin()
+        assert not sheet.requests and sheet.values[0][-1]=='a'*32
+    finally:s.close()
+
+
+def test_copied_uuid_column_aborts_before_mutation(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=column_sheet()
+    for r in sheet.values:r[-1]='a'*32
+    s=session(sheet)
+    try:
+        with pytest.raises(ValueError,match='Duplicate spreadsheet row identities'):s.begin()
+        assert not sheet.requests
+    finally:s.close()
+
+
+def test_backend_uuid_restore_updates_column_and_checkpoint(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=column_sheet();s=session(sheet)
+    try:
+        s.begin();s.set_row_uuid(2,'d'*32);s.check(identities=True)
+        assert sheet.values[0][-1]=='d'*32
+        assert not any(sheet.notes.values())
+    finally:s.close()
+
+
+def test_identity_column_move_follows_named_cells(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=column_sheet();s=session(sheet)
+    try:
+        s.begin();key=sheet.values[0][-1]
+        sheet.headers[2],sheet.headers[5]=sheet.headers[5],sheet.headers[2]
+        for r in sheet.values:r[2],r[5]=r[5],r[2]
+        for named in sheet.metadata['namedRanges']:
+            g=named['range'];col=g.get('startColumnIndex',0)
+            if col in (2,5):g.update(startColumnIndex=7-col,endColumnIndex=8-col)
+        s.check(identities=True);s.write(2,{'WP PRODUCT ID PT':88})
+        assert sheet.values[0][2]==key and sheet.values[0][5]=='12'
+    finally:s.close()
+
+
+def test_changed_identity_cell_aborts_without_business_write(tmp_path,monkeypatch):
+    monkeypatch.setenv('LOG_FILE',str(tmp_path/'test.log'));sheet=column_sheet();s=session(sheet)
+    try:
+        s.begin();sheet.values[0][-1]='e'*32
+        with pytest.raises(ValueError):s.write(2,{'WP PRODUCT ID PT':88})
+        assert not sheet.writes
+    finally:s.close()
+
+
+@pytest.mark.parametrize('text,expected',[
+    ('[RaceFinder row identity v1: '+'a'*32+']',''),
+    ('User text\n[RaceFinder row identity v1: '+'a'*32+']','User text'),
+    ('User text\n\n[RaceFinder row identity v1: '+'a'*32+']','User text\n'),
+    ('[RaceFinder row identity v1: '+'a'*32+']\nUser text','User text'),
+    ('First\n[RaceFinder row identity v1: '+'a'*32+']\nLast','First\nLast'),
+    ('Unrelated note','Unrelated note'),
+])
+def test_remove_only_service_note_line(text,expected):
+    from sheet_event import without_identity_note
+    assert without_identity_note(text)==expected
